@@ -17,6 +17,11 @@ e sem telemetria.
   linha do tempo, corte sem re-encode, ★ para proteger vídeos e exclusão para a lixeira.
 - Áudio do sistema e microfone (WASAPI), limite de armazenamento, iniciar com o Windows, atualização automática.
 
+## Telas
+
+![Biblioteca de sessões com a linha do tempo dos eventos detectados automaticamente](docs/screenshots/aeonis-sessoes.webp)
+*Biblioteca de sessões com a linha do tempo dos eventos detectados automaticamente*
+
 ## Download
 Baixe **`Aeonis-Setup-x.y.z.exe`** em [Releases](https://github.com/JonasHenriqueDev/aeonis/releases/latest),
 instale e jogue. O instalador (~29 MB) já traz tudo — Qt, FFmpeg e o runtime do Visual C++ — e não pede
