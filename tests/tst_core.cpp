@@ -518,20 +518,66 @@ private slots:
             QFile f(path);
             (void)f.open(QIODevice::WriteOnly);
             f.write(QByteArray(mb * 1024 * 1024, 'x'));
+            f.flush();
+            // Com o arquivo aberto: setFileTime num QFile fechado não faz nada.
+            if (!f.setFileTime(QDateTime::currentDateTime().addSecs(-ageSec), QFileDevice::FileModificationTime))
+                qWarning() << "setFileTime falhou" << path;
             f.close();
-            f.setFileTime(QDateTime::currentDateTime().addSecs(-ageSec), QFileDevice::FileModificationTime);
             return path;
         };
         const QString oldest = make("a.mp4", 3, 300), saved = make("b.mp4", 3, 200), mid = make("c.mp4", 3, 100), newest = make("d.mp4", 3, 0);
         Clips::setSaved({saved}, true);
         // Limite de 4 MB: os não salvos (9 MB) precisam cair para 4 MB, mas o mais novo fica.
-        const int removed = Clips::enforceQuota(out.path(), 4.0 / 1024);
+        const int removed = Clips::enforceQuota(out.path(), 4.0 / 1024, false);
         QCOMPARE(removed, 2);
         QVERIFY(!QFile::exists(oldest));
         QVERIFY(!QFile::exists(mid));
         QVERIFY(QFile::exists(saved));
         QVERIFY(QFile::exists(newest));
         QCOMPARE(Clips::unsavedBytes(out.path()), qint64(3 * 1024 * 1024));
+        // A lista de salvos também fica na pasta de vídeos (relativa a ela).
+        QFile copy(out.path() + "/.aeonis-saved.json");
+        QVERIFY(copy.open(QIODevice::ReadOnly));
+        QCOMPARE(copy.readAll(), QByteArray(R"(["g/b.mp4"])"));
+        copy.close();
+
+        auto copyText = [&] {
+            QFile c(out.path() + "/.aeonis-saved.json");
+            return c.open(QIODevice::ReadOnly) ? c.readAll() : QByteArray("(sem arquivo)");
+        };
+        // Outra pasta de dados (ou saved.json perdido): adota o ★ da cópia da pasta de vídeos e não o apaga.
+        QVERIFY(QFile::remove(Paths::savedFile()));
+        Clips::reloadSaved();
+        const QString older = make("e.mp4", 3, 1000);
+        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024, false), 1); // só o "e", o mais antigo não salvo
+        QVERIFY(!QFile::exists(older));
+        QVERIFY(QFile::exists(saved));
+        QVERIFY(QFile::exists(newest));
+        QVERIFY(Clips::isSaved(saved));
+        QVERIFY(QFile::exists(Paths::savedFile()));
+        QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4"])"));
+
+        // saved.json ilegível: o limite fica suspenso; marcar outro ★ guarda o arquivo ruim e recupera os
+        // ★ da cópia da pasta (nada se perde).
+        {
+            QFile bad(Paths::savedFile());
+            QVERIFY(bad.open(QIODevice::WriteOnly));
+            bad.write("{lixo");
+        }
+        Clips::reloadSaved();
+        const QString keptOld = make("f.mp4", 3, 2000);
+        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024, false), 0);
+        QVERIFY(QFile::exists(keptOld));
+        Clips::setSaved({newest}, true);
+        QVERIFY(QFile::exists(Paths::savedFile() + ".ilegivel"));
+        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024, false), 0); // f (3 MB) cabe no limite
+        QVERIFY(Clips::isSaved(saved));
+        QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4","g/d.mp4"])"));
+
+        // Desmarcar tira da cópia na hora (senão voltaria a ser adotado).
+        Clips::setSaved({newest}, false);
+        QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4"])"));
+        QVERIFY(QFile::remove(keptOld));
 
         // Vídeo de um remux interrompido: some na limpeza, os completos ficam.
         const QString partial = out.path() + "/g/e.mp4.part";
