@@ -278,6 +278,10 @@ QVariantMap Backend::trimEstimate(const QString &path, double start, double end,
         it = m_sourceInfo.insert(source, probed);
     }
     const Media::SourceInfo &s = *it;
+    // Sem re-encode o corte começa no keyframe anterior: a interface mostra onde, e a duração real.
+    if (!compress)
+        start = std::min(start, Media::copyStart(s, start));
+    m.insert(QStringLiteral("start"), start);
     qint64 bytes = qint64(double(s.bytes) * std::min(1.0, (end - start) / s.duration));
     if (compress) {
         const Media::CompressPlan plan = Media::compressPlan(s, end - start);

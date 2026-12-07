@@ -647,7 +647,15 @@ private slots:
         const Media::RemuxResult cut = Media::trim(mp4, dir.path() + "/cut.mp4", 2.5, 5.0);
         QVERIFY2(cut.ok, qPrintable(cut.error));
         QVERIFY(qAbs(cut.startOffset - 2.0) < 0.1);
-        QVERIFY2(cut.duration > 2.5 && cut.duration < 3.6, qPrintable(QString::number(cut.duration)));
+        // O fim é exato (5 s + o último quadro de 1/30 s), sem perder nada antes dele.
+        QVERIFY2(cut.duration > 2.99 && cut.duration < 3.1, qPrintable(QString::number(cut.duration)));
+        // Keyframes do índice (0, 2 e 4 s): a interface mostra onde o corte sem re-encode começa.
+        const Media::SourceInfo info = Media::probe(mp4);
+        QCOMPARE(int(info.keyframes.size()), 3);
+        QVERIFY(qAbs(Media::copyStart(info, 2.5) - cut.startOffset) < 0.02);
+        QCOMPARE(Media::copyStart(info, 2.0), 2.0);
+        QCOMPARE(Media::copyStart(info, 1.99), 0.0);
+        QCOMPARE(Media::copyStart(info, 5.9), 4.0);
         // Corte comprimido (x264): começa exatamente no início pedido.
         const Media::RemuxResult small = Media::trim(mp4, dir.path() + "/small.mp4", 2.5, 5.0, true);
         QVERIFY2(small.ok, qPrintable(small.error));

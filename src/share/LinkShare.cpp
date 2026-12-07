@@ -41,6 +41,14 @@ LinkShare::LinkShare(QObject *parent) : QObject(parent)
         m_links = QJsonDocument::fromJson(f.readAll()).object().toVariantMap();
     // Sobras de uma execução fechada no meio da compressão.
     QDir(shareDir()).removeRecursively();
+    m_watchdog.setSingleShot(true);
+    connect(&m_watchdog, &QTimer::timeout, this, [this] {
+        if (QNetworkReply *reply = m_reply.data()) {
+            Log::warn(m_finalizing ? QStringLiteral("Link: o qu.ax não respondeu depois do envio; interrompendo.")
+                                   : QStringLiteral("Link: envio sem progresso; interrompendo."));
+            reply->abort(); // cai no finished com OperationCanceledError
+        }
+    });
 }
 
 LinkShare::~LinkShare()
@@ -234,27 +242,42 @@ void LinkShare::upload(const QString &file)
 
     QNetworkRequest req{QUrl(QString::fromLatin1(ApiUrl))};
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Aeonis/" AEONIS_VERSION));
-    req.setTransferTimeout(120'000); // sem nenhum byte por 2 min = conexão travada
+    // HTTP/1.1: no HTTP/2 o envio de um corpo grande pode parar no fim, com o servidor sem nunca responder.
+    req.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    // Prazo próprio (m_watchdog) em vez do transferTimeout: depois do último byte o qu.ax ainda processa o
+    // vídeo antes de responder, e essa espera não pode ser confundida com uma conexão parada.
     m_reply = m_net.post(req, form);
     form->setParent(m_reply);
+    m_finalizing = false;
+    m_watchdog.start(StallTimeoutMs);
     emit changed();
 
     connect(m_reply, &QNetworkReply::uploadProgress, this, [this](qint64 sent, qint64 total) {
-        if (total > 0) {
-            m_progress = std::min(0.99, double(sent) / double(total));
-            emit progressChanged();
-        }
+        if (total <= 0)
+            return;
+        m_progress = std::min(0.99, double(sent) / double(total));
+        const bool done = sent >= total;
+        if (done != m_finalizing || !done) // enviando: cada pedaço renova o prazo; no fim, prazo da resposta
+            m_watchdog.start(done ? ResponseTimeoutMs : StallTimeoutMs);
+        m_finalizing = done;
+        emit progressChanged();
     });
     connect(m_reply, &QNetworkReply::finished, this, [this, reply = m_reply.data()] {
         reply->deleteLater();
         if (reply != m_reply)
             return;
         m_reply = nullptr;
+        m_watchdog.stop();
+        const bool waitedResponse = m_finalizing;
+        m_finalizing = false;
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QByteArray data = reply->readAll();
         if (reply->error() != QNetworkReply::NoError && status == 0) {
             Log::warn(QStringLiteral("Link: falha de rede: %1").arg(reply->errorString()));
-            finish(false, {}, reply->error() == QNetworkReply::OperationCanceledError
+            const bool canceled = reply->error() == QNetworkReply::OperationCanceledError;
+            finish(false, {}, waitedResponse
+                                  ? QStringLiteral("O vídeo foi enviado, mas o qu.ax não devolveu o link. Tente de novo mais tarde.")
+                              : canceled
                                   ? QStringLiteral("O envio ficou parado e foi interrompido. Tente de novo.")
                                   : QStringLiteral("Sem conexão com o qu.ax. Tente de novo."));
             return;
@@ -313,6 +336,8 @@ void LinkShare::finish(bool ok, const QString &url, const QString &message)
         Log::warn(QStringLiteral("Link: envio de %1 não concluído: %2").arg(path, message));
     }
     m_path.clear();
+    m_watchdog.stop();
+    m_finalizing = false;
     m_progress = ok ? 1 : 0;
     emit progressChanged();
     emit changed();

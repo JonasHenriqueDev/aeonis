@@ -13,6 +13,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
+#include <QTimer>
 #include <QVariantMap>
 
 #include <atomic>
@@ -29,10 +30,13 @@ class LinkShare : public QObject {
     Q_PROPERTY(bool compressing READ compressing NOTIFY changed)
     Q_PROPERTY(QString busyPath READ busyPath NOTIFY changed)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(bool finalizing READ finalizing NOTIFY progressChanged)
     Q_PROPERTY(QVariantMap links READ links NOTIFY changed)
 public:
     static constexpr qint64 UploadLimit = 250LL * 1000 * 1000;   // "Max upload size is 256MB", com folga
     static constexpr qint64 CompressLimit = 240LL * 1000 * 1000; // meta da compressão
+    static constexpr int StallTimeoutMs = 120'000;     // enviando sem nenhum byte sair
+    static constexpr int ResponseTimeoutMs = 300'000;  // tudo enviado, esperando o qu.ax responder
 
     explicit LinkShare(QObject *parent = nullptr);
     ~LinkShare() override;
@@ -41,6 +45,8 @@ public:
     bool compressing() const { return m_compressing; }
     QString busyPath() const { return m_path; }
     double progress() const { return m_progress; }
+    /// O vídeo inteiro já saiu; esperando o qu.ax processar e responder com o link.
+    bool finalizing() const { return m_finalizing; }
     QVariantMap links() const { return m_links; }
 
     /// Link de um envio anterior deste vídeo: pelo caminho (mesmo tamanho e data) ou, se não houver, pela
@@ -82,6 +88,8 @@ private:
     quint64 m_job = 0;   // muda a cada envio e cancelamento: descarta compressões antigas
     std::shared_ptr<std::atomic<bool>> m_cancelCompress; // da compressão em andamento
     double m_progress = 0;
+    bool m_finalizing = false;
+    QTimer m_watchdog; // envio parado (sem bytes) ou resposta que não chega: aborta
     QVariantMap m_links; // caminho normalizado -> { url, size, modified, fp, at, compressed }
     mutable QHash<QString, std::pair<QString, QByteArray>> m_fpCache; // caminho -> (tamanho+data, impressão)
 };

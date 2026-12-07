@@ -91,6 +91,10 @@ FocusScope {
     property var trim: null // { a, b } em segundos
     property bool trimming: false
     property bool compress: false // corte/clipes re-encodados para um arquivo menor
+    // Tamanho previsto e, sem re-encode, onde o corte realmente começa (keyframe anterior ao início).
+    readonly property var trimEst: trim && media ? App.trimEstimate(media.path, trim.a, trim.b, compress) : ({})
+    readonly property real trimStart: trim ? (trimEst.start !== undefined ? Math.min(trim.a, trimEst.start) : trim.a) : 0
+    readonly property bool trimSnapped: trim !== null && trim.a - trimStart > 0.02
     readonly property real duration: player.duration > 0 ? player.duration / 1000 : (media ? Math.max(0, win.durationOf(media)) : 0)
     readonly property real position: player.position / 1000
     readonly property bool fullscreen: win.playerFullscreen
@@ -311,11 +315,12 @@ FocusScope {
                 readonly property bool mine: ls.busy && ls.busyPath.toLowerCase().replace(/\//g, "\\") === here
                 readonly property bool sent: { ls.links; return p.media ? ls.linkFor(p.media.path) !== "" : false }
                 enabled: !!p.media && (mine || !ls.busy)
-                text: mine ? (ls.compressing ? "Comprimindo…" : "Enviando " + Math.floor(ls.progress * 100) + "%") : "Copiar link"
+                text: mine ? (ls.compressing ? "Comprimindo…" : ls.finalizing ? "Finalizando…" : "Enviando " + Math.floor(ls.progress * 100) + "%") : "Copiar link"
                 iconName: sent && !mine ? "check" : "link"
                 iconColor: sent || mine ? Theme.accent : Theme.text
                 ToolTip.visible: hovered
-                ToolTip.text: mine ? "Enviando este vídeo; o link é copiado quando terminar"
+                ToolTip.text: mine && ls.finalizing ? "Vídeo enviado; esperando o qu.ax processar e devolver o link"
+                    : mine ? "Enviando este vídeo; o link é copiado quando terminar"
                     : ls.busy ? "Espere o envio do outro vídeo terminar"
                     : sent ? "Copia de novo o link deste vídeo"
                     : p.media && p.media.size > 250e6 ? "Comprime o vídeo para menos de 250 MB, envia ao qu.ax e copia o link"
@@ -502,6 +507,17 @@ FocusScope {
                             color: Qt.rgba(0.545, 0.36, 0.965, 0.35)
                             border.color: Theme.accent
                         }
+                        // Sem re-encode: o trecho entre o keyframe e o início marcado também entra no corte.
+                        Rectangle {
+                            visible: p.trimSnapped && !p.compress && p.duration > 0
+                            anchors.verticalCenter: track.verticalCenter
+                            x: timeline.tx(p.trimStart)
+                            width: p.trim ? Math.max(0, timeline.tx(p.trim.a) - x) : 0
+                            height: 10
+                            radius: 3
+                            color: Qt.rgba(0.545, 0.36, 0.965, 0.18)
+                            border.color: Qt.rgba(0.545, 0.36, 0.965, 0.5)
+                        }
                         Rectangle {
                             anchors.verticalCenter: track.verticalCenter
                             width: p.duration > 0 ? Math.max(0, timeline.tx(p.position)) : 0
@@ -570,12 +586,15 @@ FocusScope {
                                 p.seek(a)
                             }
                         }
+                        // Modelo fixo: se dependesse de p.trim, cada passo do arraste recriaria as alças e o
+                        // arraste parava no primeiro movimento (a ponta ficava antes de onde se soltou).
                         Repeater {
-                            model: p.trim !== null && p.duration > 0 ? ["a", "b"] : []
+                            model: ["a", "b"]
                             Rectangle {
                                 id: handle
                                 required property string modelData
                                 readonly property real t: p.trim ? p.trim[modelData] : 0
+                                visible: p.trim !== null && p.duration > 0
                                 x: timeline.tx(t) - width / 2
                                 anchors.verticalCenter: track.verticalCenter
                                 width: 10
@@ -597,12 +616,17 @@ FocusScope {
                                     anchors.margins: -5
                                     hoverEnabled: true
                                     cursorShape: Qt.SizeHorCursor
+                                    // Distância (s) entre o ponto agarrado e a ponta: a alça não pula para o cursor.
+                                    property real grabOffset: 0
                                     onPositionChanged: mouse => {
                                         if (!pressed) return
-                                        p.setMarkAt(handle.modelData, timeline.tAt(mapToItem(timeline, mouse.x, 0).x))
+                                        p.setMarkAt(handle.modelData, timeline.tAt(mapToItem(timeline, mouse.x, 0).x) + grabOffset)
                                         p.seek(handle.t)
                                     }
-                                    onPressed: p.seek(handle.t)
+                                    onPressed: mouse => {
+                                        grabOffset = handle.t - timeline.tAt(mapToItem(timeline, mouse.x, 0).x)
+                                        p.seek(handle.t)
+                                    }
                                 }
                             }
                         }
@@ -813,10 +837,20 @@ FocusScope {
                                 onClicked: p.zoomToTrim()
                             }
                             Item { Layout.fillWidth: true }
-                            Text { text: p.trim ? F.dur(p.trim.b - p.trim.a) + (p.compress ? "" : " · sem re-encode") : ""; color: Theme.muted; font.pixelSize: 12 }
+                            Text {
+                                text: !p.trim ? ""
+                                    : p.compress ? F.dur(p.trim.b - p.trim.a)
+                                    : F.dur(p.trim.b - p.trimStart) + " · sem re-encode" + (p.trimSnapped ? " · começa em " + F.precise(p.trimStart) : "")
+                                color: Theme.muted
+                                font.pixelSize: 12
+                                ToolTip.visible: p.trimSnapped && !p.compress && snapArea.containsMouse
+                                ToolTip.text: "Sem re-encode o corte só pode começar num quadro-chave: ele começa em "
+                                              + F.precise(p.trimStart) + ", um pouco antes do início marcado. Com Comprimir, começa exatamente no início."
+                                MouseArea { id: snapArea; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                            }
                             // Tamanho previsto e o limite de 20 MB do Discord.
                             Text {
-                                readonly property var est: p.trim && p.media ? App.trimEstimate(p.media.path, p.trim.a, p.trim.b, p.compress) : ({})
+                                readonly property var est: p.trimEst
                                 visible: est.bytes !== undefined
                                 color: est.overLimit ? Theme.kill : p.compress ? Theme.assist : Theme.muted
                                 font.pixelSize: 12

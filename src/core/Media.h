@@ -6,6 +6,7 @@
 #include <QStringList>
 
 #include <atomic>
+#include <vector>
 
 namespace aeonis::Media {
 
@@ -42,8 +43,13 @@ struct SourceInfo {
     int width = 0, height = 0;
     double fps = 0;
     qint64 audioBitrate = 0; // 0 = sem áudio
+    std::vector<double> keyframes; // instantes (s) dos keyframes de vídeo, em ordem, do índice do arquivo
 };
 SourceInfo probe(const QString &file);
+
+/// Onde o corte sem re-encode de `start` realmente começa: o último keyframe até `start` (`start` se o
+/// índice não tiver keyframes).
+double copyStart(const SourceInfo &source, double start);
 
 /// Como comprimir `seconds` de vídeo para caber em CompressTargetBytes: taxa de bits da imagem (x264 com
 /// CRF limitado por essa taxa), altura e fps de saída (trechos longos descem de resolução e para 30 fps).

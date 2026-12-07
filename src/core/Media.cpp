@@ -398,9 +398,34 @@ SourceInfo probe(const QString &file)
     Input in = openInput(file, true);
     if (!in)
         return {};
-    SourceInfo s = infoOf(in.get(), firstStream(in.get(), AVMEDIA_TYPE_VIDEO), firstStream(in.get(), AVMEDIA_TYPE_AUDIO));
+    const int v = firstStream(in.get(), AVMEDIA_TYPE_VIDEO);
+    SourceInfo s = infoOf(in.get(), v, firstStream(in.get(), AVMEDIA_TYPE_AUDIO));
     s.bytes = QFileInfo(file).size();
+    if (v >= 0) {
+        // O índice do MP4 (moov) já lista os keyframes: nada do vídeo em si é lido. É o mesmo índice que o
+        // av_seek_frame do corte usa.
+        AVStream *st = in->streams[v];
+        const int64_t originUs = in->start_time != AV_NOPTS_VALUE ? in->start_time : 0;
+        const int n = avformat_index_get_entries_count(st);
+        s.keyframes.reserve(size_t(std::max(0, n / 60)));
+        for (int i = 0; i < n; ++i) {
+            const AVIndexEntry *e = avformat_index_get_entry(st, i);
+            if (e && (e->flags & AVINDEX_KEYFRAME) && e->timestamp != AV_NOPTS_VALUE)
+                s.keyframes.push_back((av_rescale_q(e->timestamp, st->time_base, AV_TIME_BASE_Q) - originUs) / double(AV_TIME_BASE));
+        }
+        std::sort(s.keyframes.begin(), s.keyframes.end());
+    }
     return s;
+}
+
+double copyStart(const SourceInfo &source, double start)
+{
+    // Mesma conta do trim: o av_seek_frame trabalha em microssegundos truncados.
+    const double at = std::floor(start * AV_TIME_BASE) / AV_TIME_BASE + 1e-7;
+    const auto it = std::upper_bound(source.keyframes.begin(), source.keyframes.end(), at);
+    if (source.keyframes.empty())
+        return start;
+    return it == source.keyframes.begin() ? source.keyframes.front() : *(it - 1);
 }
 
 CompressPlan compressPlan(const SourceInfo &source, double seconds, double scale)
