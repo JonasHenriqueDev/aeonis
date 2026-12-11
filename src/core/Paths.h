@@ -14,6 +14,8 @@ QString buffer();
 QString thumbs();
 QString icons();
 QString libraryFile();
+/// Partidas do Deadlock esperando os eventos na deadlock-api.com.
+QString deadlockPendingFile();
 /// %USERPROFILE%\Videos\Aeonis (pasta padrão dos vídeos).
 QString defaultVideos();
 /// Pasta do executável.

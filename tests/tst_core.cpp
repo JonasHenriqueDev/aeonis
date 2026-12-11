@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -397,6 +398,57 @@ private slots:
                                      << DeadlockMatch::wallTime(zero, e.gameTime, real.pauses).toString(QStringLiteral("HH:mm:ss"));
             qWarning().noquote() << "DEADLOCK info" << QJsonDocument(real.info).toJson(QJsonDocument::Compact);
         }
+    }
+
+    void deadlockPendingMatches()
+    {
+        using F = DeadlockMatchFetcher;
+        const QDateTime now = QDateTime::currentDateTime();
+        F::Job job;
+        job.matchId = 152234763;
+        job.accountId = 305300465;
+        job.clockZero = now.addSecs(-3600);
+        job.session = QStringLiteral("abc123");
+        job.queued = now;
+        // Prazo: 90 s na primeira meia hora, 10 min depois, desiste em 48 h.
+        QCOMPARE(F::retryDelay(job, now.addSecs(60)), F::RetrySeconds);
+        QCOMPARE(F::retryDelay(job, now.addSecs(2 * 3600)), F::SlowRetrySeconds);
+        QCOMPARE(F::retryDelay(job, now.addSecs(F::GiveUpSeconds + 1)), -1);
+
+        const F::Job back = F::fromJson(F::toJson(job));
+        QCOMPARE(back.matchId, job.matchId);
+        QCOMPARE(back.accountId, job.accountId);
+        QCOMPARE(back.clockZero, job.clockZero);
+        QCOMPARE(back.session, job.session);
+        QCOMPARE(back.queued, job.queued);
+
+        // A partida fica no arquivo até os eventos chegarem; outra execução a retoma.
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("pending.json"));
+        {
+            F fetcher([] { return EventOptions{}; }, file);
+            fetcher.add(job);
+            F::Job incomplete = job;
+            incomplete.matchId = 7;
+            incomplete.clockZero = {};
+            fetcher.add(incomplete); // sem relógio: não entra
+        }
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QJsonArray saved = QJsonDocument::fromJson(f.readAll()).array();
+        f.close();
+        QCOMPARE(saved.size(), 1);
+        QCOMPARE(F::fromJson(saved.at(0).toObject()).matchId, job.matchId);
+
+        // Vencida (mais de 48 h na fila): a retomada descarta e limpa o arquivo.
+        F::Job old = job;
+        old.queued = now.addSecs(-F::GiveUpSeconds - 60);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(QJsonArray{F::toJson(old)}).toJson());
+        f.close();
+        F later([] { return EventOptions{}; }, file);
+        later.resume();
+        QVERIFY(!QFileInfo::exists(file));
     }
 
     void compressPlanDiscord()

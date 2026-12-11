@@ -42,6 +42,7 @@ QString buffer() { return join(appData(), QStringLiteral("buffer")); }
 QString thumbs() { return join(appData(), QStringLiteral("thumbs")); }
 QString icons() { return join(appData(), QStringLiteral("icons")); }
 QString libraryFile() { return join(appData(), QStringLiteral("library.jsonl")); }
+QString deadlockPendingFile() { return join(appData(), QStringLiteral("deadlock-pending.json")); }
 
 QString defaultVideos()
 {

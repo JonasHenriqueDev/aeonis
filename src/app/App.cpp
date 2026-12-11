@@ -50,7 +50,8 @@ App::App(bool minimized, QObject *parent) : QObject(parent), m_settings(Settings
     m_highlighter = new Highlighter([this] { return std::make_pair(m_settings.clipPreSeconds, m_settings.clipPostSeconds); },
                                     [this](int seconds, const QString &label) { saveClip(seconds, label, QStringLiteral("highlight")); },
                                     this);
-    m_deadlockFetch = new DeadlockMatchFetcher([this] { return EventOptions{m_settings.clipDeaths, m_settings.clipAssists}; }, this);
+    m_deadlockFetch = new DeadlockMatchFetcher([this] { return EventOptions{m_settings.clipDeaths, m_settings.clipAssists}; },
+                                               Paths::deadlockPendingFile(), this);
     connect(m_deadlockFetch, &DeadlockMatchFetcher::ready, this, [this](const DeadlockMatchFetcher::Result &r) {
         const QString session = r.job.session;
         for (const auto &[at, e] : r.events)
@@ -94,6 +95,7 @@ App::App(bool minimized, QObject *parent) : QObject(parent), m_settings(Settings
             }
         });
     });
+    m_deadlockFetch->resume(); // partidas que ficaram sem eventos (app ou PC fechado antes da API publicar)
     m_watcher = new GameWatcher([this] {
         QList<GameDef> games = GameCatalog::all(m_settings.customGames);
         games.removeIf([this](const GameDef &g) { return !m_settings.captures(g.name); }); // filtro de jogos

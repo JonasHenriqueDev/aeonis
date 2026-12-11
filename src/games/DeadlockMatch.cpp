@@ -157,9 +157,39 @@ QDateTime wallTime(const QDateTime &clockZero, double gameTime, const QList<std:
 
 // ---------------------------------------------------------------- consulta
 
-DeadlockMatchFetcher::DeadlockMatchFetcher(EventSource::Options options, QObject *parent)
-    : QObject(parent), m_options(std::move(options)), m_net(new QNetworkAccessManager(this))
+DeadlockMatchFetcher::DeadlockMatchFetcher(EventSource::Options options, const QString &pendingFile, QObject *parent)
+    : QObject(parent), m_options(std::move(options)), m_pendingFile(pendingFile), m_net(new QNetworkAccessManager(this))
 {
+}
+
+int DeadlockMatchFetcher::retryDelay(const Job &job, const QDateTime &now)
+{
+    const qint64 age = job.queued.isValid() ? job.queued.secsTo(now) : 0;
+    if (age >= GiveUpSeconds)
+        return -1;
+    return age < FastWindowSeconds ? RetrySeconds : SlowRetrySeconds;
+}
+
+QJsonObject DeadlockMatchFetcher::toJson(const Job &job)
+{
+    return QJsonObject{
+        {QStringLiteral("matchId"), QString::number(job.matchId)},
+        {QStringLiteral("accountId"), QString::number(job.accountId)},
+        {QStringLiteral("clockZero"), job.clockZero.toUTC().toString(Qt::ISODateWithMs)},
+        {QStringLiteral("session"), job.session},
+        {QStringLiteral("queued"), job.queued.toUTC().toString(Qt::ISODateWithMs)},
+    };
+}
+
+DeadlockMatchFetcher::Job DeadlockMatchFetcher::fromJson(const QJsonObject &o)
+{
+    Job job;
+    job.matchId = o.value(QLatin1String("matchId")).toString().toLongLong();
+    job.accountId = o.value(QLatin1String("accountId")).toString().toLongLong();
+    job.clockZero = QDateTime::fromString(o.value(QLatin1String("clockZero")).toString(), Qt::ISODateWithMs).toLocalTime();
+    job.session = o.value(QLatin1String("session")).toString();
+    job.queued = QDateTime::fromString(o.value(QLatin1String("queued")).toString(), Qt::ISODateWithMs).toLocalTime();
+    return job;
 }
 
 void DeadlockMatchFetcher::add(const Job &job)
@@ -173,8 +203,79 @@ void DeadlockMatchFetcher::add(const Job &job)
     if (m_seen.contains(job.matchId)) // fim da partida e jogo fechado podem pedir a mesma
         return;
     m_seen.insert(job.matchId);
+    Job queued = job;
+    if (!queued.queued.isValid())
+        queued.queued = QDateTime::currentDateTime();
+    setPending(queued, true);
     Log::info(QStringLiteral("Deadlock: buscando os eventos da partida %1 na deadlock-api.com.").arg(job.matchId));
-    schedule(job, FirstDelaySeconds);
+    schedule(queued, FirstDelaySeconds);
+}
+
+void DeadlockMatchFetcher::resume()
+{
+    if (m_pendingFile.isEmpty())
+        return;
+    QFile f(m_pendingFile);
+    if (!f.exists())
+        return;
+    if (!f.open(QIODevice::ReadOnly)) {
+        Log::warn(QStringLiteral("Deadlock: não consegui ler %1: %2.").arg(m_pendingFile, f.errorString()));
+        return;
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    f.close();
+    if (!doc.isArray()) { // ilegível: guarda de lado em vez de sobrescrever
+        Log::warn(QStringLiteral("Deadlock: %1 ilegível; movido para .bad.").arg(m_pendingFile));
+        QFile::remove(m_pendingFile + QStringLiteral(".bad"));
+        QFile::rename(m_pendingFile, m_pendingFile + QStringLiteral(".bad"));
+        return;
+    }
+    const QJsonArray list = doc.array();
+    const QDateTime now = QDateTime::currentDateTime();
+    int delay = 5;
+    for (const QJsonValue &v : list) {
+        Job job = fromJson(v.toObject());
+        if (!job.queued.isValid()) // arquivo editado à mão: o prazo conta de agora
+            job.queued = now;
+        if (job.matchId <= 0 || job.accountId <= 0 || !job.clockZero.isValid() || job.session.isEmpty()
+            || m_seen.contains(job.matchId))
+            continue;
+        if (retryDelay(job, now) < 0) {
+            Log::warn(QStringLiteral("Deadlock: a partida %1 não apareceu na deadlock-api.com em 48 h.").arg(job.matchId));
+            continue;
+        }
+        m_seen.insert(job.matchId);
+        m_pending.append(job);
+        Log::info(QStringLiteral("Deadlock: retomando a busca dos eventos da partida %1.").arg(job.matchId));
+        schedule(job, delay);
+        delay += 5; // uma de cada vez
+    }
+    savePending(); // tira as vencidas
+}
+
+void DeadlockMatchFetcher::setPending(const Job &job, bool pending)
+{
+    m_pending.removeIf([&](const Job &j) { return j.matchId == job.matchId; });
+    if (pending)
+        m_pending.append(job);
+    savePending();
+}
+
+void DeadlockMatchFetcher::savePending() const
+{
+    if (m_pendingFile.isEmpty())
+        return;
+    if (m_pending.isEmpty()) {
+        if (QFile::exists(m_pendingFile) && !QFile::remove(m_pendingFile))
+            Log::warn(QStringLiteral("Deadlock: não consegui apagar %1.").arg(m_pendingFile));
+        return;
+    }
+    QJsonArray list;
+    for (const Job &job : m_pending)
+        list.append(toJson(job));
+    QSaveFile f(m_pendingFile);
+    if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(list).toJson()) < 0 || !f.commit())
+        Log::warn(QStringLiteral("Deadlock: não consegui gravar %1: %2.").arg(m_pendingFile, f.errorString()));
 }
 
 void DeadlockMatchFetcher::schedule(const Job &job, int seconds)
@@ -186,7 +287,7 @@ void DeadlockMatchFetcher::fetch(Job job)
 {
     ++job.attempts;
     QNetworkRequest req(QUrl(QStringLiteral("%1/v1/matches/%2/metadata").arg(QLatin1String(DeadlockMatch::ApiBase)).arg(job.matchId)));
-    req.setTransferTimeout(30000);
+    req.setTransferTimeout(60000);
     req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("Aeonis"));
     QNetworkReply *r = m_net->get(req);
     connect(r, &QNetworkReply::finished, this, [this, r, job] {
@@ -194,17 +295,24 @@ void DeadlockMatchFetcher::fetch(Job job)
         const int status = r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QJsonObject root = status == 200 ? QJsonDocument::fromJson(r->readAll()).object() : QJsonObject();
         if (!root.contains(QLatin1String("match_info"))) {
-            // Ainda não publicada (404), limite (429), servidor (5xx) ou rede (0): tenta de novo; o resto é definitivo.
-            const bool transient = status == 0 || status == 404 || status == 429 || status >= 500 || status == 200;
-            if (transient && job.attempts < MaxAttempts)
-                schedule(job, RetrySeconds);
-            else
-                Log::warn(QStringLiteral("Deadlock: a partida %1 não apareceu na deadlock-api.com (último status %2).")
-                              .arg(job.matchId).arg(status));
+            // Ainda não publicada (404), limite (429), servidor/proxy (5xx, 403) ou rede (0): tenta de novo até o
+            // prazo. Qualquer status serve: desistir cedo perderia a partida, e o ritmo das tentativas é baixo.
+            const int delay = retryDelay(job, QDateTime::currentDateTime());
+            if (job.attempts == 1 || job.attempts % 10 == 0 || delay < 0)
+                Log::info(QStringLiteral("Deadlock: partida %1 ainda indisponível na deadlock-api.com (tentativa %2, status %3%4).")
+                              .arg(job.matchId).arg(job.attempts).arg(status)
+                              .arg(status == 0 ? QStringLiteral(", ") + r->errorString() : QString()));
+            if (delay >= 0) {
+                schedule(job, delay);
+            } else {
+                setPending(job, false);
+                Log::warn(QStringLiteral("Deadlock: desisti dos eventos da partida %1 (último status %2).").arg(job.matchId).arg(status));
+            }
             return;
         }
         const DeadlockMatch::Parsed parsed = DeadlockMatch::parse(root, job.accountId, m_options());
         if (!parsed.ok) {
+            setPending(job, false);
             Log::warn(QStringLiteral("Deadlock: jogador não encontrado na partida %1.").arg(job.matchId));
             return;
         }
@@ -225,6 +333,7 @@ void DeadlockMatchFetcher::finish(const Job &job, const DeadlockMatch::Parsed &p
         for (const DeadlockMatch::Event &e : parsed.events)
             res.events.append({DeadlockMatch::wallTime(job.clockZero, e.gameTime, parsed.pauses), e});
         Log::info(QStringLiteral("Deadlock: %1 eventos da partida %2.").arg(res.events.size()).arg(job.matchId));
+        setPending(job, false);
         emit ready(res);
     };
     if (parsed.heroId <= 0) {

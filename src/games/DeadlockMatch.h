@@ -47,28 +47,39 @@ QString objectiveName(int id);
 } // namespace DeadlockMatch
 
 /// Consulta a API até o metadata aparecer (ou desistir) e entrega os eventos com o instante real.
+/// As partidas pendentes ficam num arquivo: a API às vezes leva horas, e o app/PC pode fechar antes.
 class DeadlockMatchFetcher : public QObject {
     Q_OBJECT
 public:
     static constexpr int FirstDelaySeconds = 60;
-    static constexpr int RetrySeconds = 90;
-    static constexpr int MaxAttempts = 25; // ~37 min
+    static constexpr int RetrySeconds = 90; // na primeira meia hora
+    static constexpr int SlowRetrySeconds = 600; // depois dela
+    static constexpr int FastWindowSeconds = 30 * 60;
+    static constexpr int GiveUpSeconds = 48 * 3600;
 
     struct Job {
         qint64 matchId = 0;
         qint64 accountId = 0;
         QDateTime clockZero;
         QString session; // sessão do Aeonis com o vídeo da partida
+        QDateTime queued; // quando entrou na fila (o prazo conta daqui)
         int attempts = 0;
     };
+    /// Espera até a próxima tentativa; < 0 = desistir.
+    static int retryDelay(const Job &job, const QDateTime &now);
+    static QJsonObject toJson(const Job &job);
+    static Job fromJson(const QJsonObject &o);
     struct Result {
         Job job;
         QJsonObject info; // com champion/championId quando o herói é conhecido
         QList<std::pair<QDateTime, DeadlockMatch::Event>> events;
     };
 
-    explicit DeadlockMatchFetcher(EventSource::Options options, QObject *parent = nullptr);
+    /// `pendingFile` vazio = sem persistência (testes).
+    DeadlockMatchFetcher(EventSource::Options options, const QString &pendingFile, QObject *parent = nullptr);
     void add(const Job &job);
+    /// Retoma as partidas que ficaram pendentes na última execução.
+    void resume();
 
 signals:
     void ready(const aeonis::DeadlockMatchFetcher::Result &result);
@@ -77,10 +88,14 @@ private:
     void schedule(const Job &job, int seconds);
     void fetch(Job job);
     void finish(const Job &job, const DeadlockMatch::Parsed &parsed);
+    void setPending(const Job &job, bool pending);
+    void savePending() const;
 
     EventSource::Options m_options;
+    QString m_pendingFile;
     QNetworkAccessManager *m_net;
     QSet<qint64> m_seen; // partidas já pedidas
+    QList<Job> m_pending; // na fila ou aguardando a API
 };
 
 } // namespace aeonis
