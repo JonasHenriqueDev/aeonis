@@ -14,12 +14,11 @@ QString newPath(const QString &outputDir, const QString &game, const QString &la
 bool isSaved(const QString &path);
 void setSaved(const QStringList &paths, bool value);
 
-/// Manda para a Lixeira (ou apaga, se a unidade não tiver Lixeira) os vídeos não salvos mais antigos até
+/// Apaga de vez (sem Lixeira) os vídeos não salvos mais antigos até
 /// eles ocuparem no máximo `maxGb`. Nunca remove o mais recente. Devolve quantos foram removidos.
 /// Os salvos são a união do saved.json com a cópia `.aeonis-saved.json` da pasta de vídeos (as duas são
 /// sincronizadas aqui). Com qualquer uma delas ilegível, não remove nada.
-/// `trash` false apaga direto (testes, para não encher a Lixeira).
-int enforceQuota(const QString &outputDir, double maxGb, bool trash = true);
+int enforceQuota(const QString &outputDir, double maxGb);
 /// Esquece a lista carregada: a próxima consulta relê o saved.json (testes).
 void reloadSaved();
 /// Tamanho dos vídeos não salvos (o que conta para o limite).

@@ -171,17 +171,12 @@ std::optional<QSet<QString>> syncFolder(const QString &outputDir)
     return merged;
 }
 
-/// Manda para a Lixeira; se não der (unidade sem Lixeira), apaga. Registra no log o que aconteceu.
-bool discard(const QString &file, bool trash)
+/// Apaga de vez (sem passar pela Lixeira). Registra no log o que aconteceu.
+bool discard(const QString &file)
 {
     const QString shown = QDir::toNativeSeparators(file);
-    if (trash && QFile::moveToTrash(file)) {
-        Log::info(QStringLiteral("Limite de armazenamento: %1 movido para a Lixeira").arg(shown));
-        return true;
-    }
     if (QFile::remove(file)) {
-        Log::info(QStringLiteral("Limite de armazenamento: %1 apagado (%2)")
-                      .arg(shown, trash ? QStringLiteral("a Lixeira não aceitou") : QStringLiteral("sem Lixeira")));
+        Log::info(QStringLiteral("Limite de armazenamento: %1 apagado").arg(shown));
         return true;
     }
     Log::warn(QStringLiteral("Limite de armazenamento: não foi possível remover %1").arg(shown));
@@ -249,7 +244,7 @@ void setSaved(const QStringList &paths, bool value)
         syncFolder(knownDir); // a cópia da pasta acompanha na hora
 }
 
-int enforceQuota(const QString &outputDir, double maxGb, bool trash)
+int enforceQuota(const QString &outputDir, double maxGb)
 {
     if (maxGb <= 0 || !QFileInfo(outputDir).isDir())
         return 0;
@@ -276,7 +271,7 @@ int enforceQuota(const QString &outputDir, double maxGb, bool trash)
     // Nunca apaga o vídeo mais recente (o que acabou de ser gravado), mesmo que sozinho passe do limite.
     for (int i = 0; i + 1 < files.size() && total > limit; ++i) {
         const qint64 size = files[i].size();
-        if (discard(files[i].absoluteFilePath(), trash)) {
+        if (discard(files[i].absoluteFilePath())) {
             total -= size;
             ++removed;
         }

@@ -580,7 +580,7 @@ private slots:
         const QString oldest = make("a.mp4", 3, 300), saved = make("b.mp4", 3, 200), mid = make("c.mp4", 3, 100), newest = make("d.mp4", 3, 0);
         Clips::setSaved({saved}, true);
         // Limite de 4 MB: os não salvos (9 MB) precisam cair para 4 MB, mas o mais novo fica.
-        const int removed = Clips::enforceQuota(out.path(), 4.0 / 1024, false);
+        const int removed = Clips::enforceQuota(out.path(), 4.0 / 1024);
         QCOMPARE(removed, 2);
         QVERIFY(!QFile::exists(oldest));
         QVERIFY(!QFile::exists(mid));
@@ -601,7 +601,7 @@ private slots:
         QVERIFY(QFile::remove(Paths::savedFile()));
         Clips::reloadSaved();
         const QString older = make("e.mp4", 3, 1000);
-        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024, false), 1); // só o "e", o mais antigo não salvo
+        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024), 1); // só o "e", o mais antigo não salvo
         QVERIFY(!QFile::exists(older));
         QVERIFY(QFile::exists(saved));
         QVERIFY(QFile::exists(newest));
@@ -618,11 +618,11 @@ private slots:
         }
         Clips::reloadSaved();
         const QString keptOld = make("f.mp4", 3, 2000);
-        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024, false), 0);
+        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024), 0);
         QVERIFY(QFile::exists(keptOld));
         Clips::setSaved({newest}, true);
         QVERIFY(QFile::exists(Paths::savedFile() + ".ilegivel"));
-        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024, false), 0); // f (3 MB) cabe no limite
+        QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024), 0); // f (3 MB) cabe no limite
         QVERIFY(Clips::isSaved(saved));
         QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4","g/d.mp4"])"));
 
