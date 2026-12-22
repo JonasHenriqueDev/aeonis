@@ -83,6 +83,9 @@ Um processo só, C++20 + Qt 6 + FFmpeg (libav* linkado estaticamente via vcpkg).
 - **LoL** (`games/EventSources`): a gravação longa começa com o processo e é adiantada para o 0:00 do relógio
   (`CaptureEngine::moveRecordingStart`) quando a Live Client Data API mostra o `gameTime`; a fila vem do
   lockfile do cliente (LCU) e o ícone do campeão do Data Dragon (cache em `icons\lol-*.png`).
+- **Deadlock** (`games/DeadlockMatch`): eventos vêm da deadlock-api.com depois da partida. Consultas que caem na Steam têm
+  cota de 2/h por IP e **as recusadas também contam**: use `disable_steam=true` nas repetições e respeite o ritmo de `m_nextSteam`.
+  As assistências saem de uma consulta SQL ao replay (`/v1/matches/demo/query`). `AEONIS_DEADLOCK_NET=partida;conta` testa de verdade.
 - **Configurações**: `core/Settings` lê/grava `settings.json` com chaves PascalCase e enums como texto,
   compatível com a versão C#; chaves desconhecidas são preservadas em `extra`. Para adicionar uma opção:
   campo em `Settings.h`, `KnownKeys`/`fromJson`/`toJson`/`normalize` em `Settings.cpp`, e `fields()`/`apply()`

@@ -24,8 +24,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
+
+#include <optional>
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -448,6 +452,148 @@ private slots:
         f.close();
         F later([] { return EventOptions{}; }, file);
         later.resume();
+        QVERIFY(!QFileInfo::exists(file));
+    }
+
+    void deadlockAssists()
+    {
+        // Heróis nas entidades 90 (eu, conta 7), 91 e 92; o handle traz o índice nos 14 bits baixos.
+        const auto pawn = [](int entity) { return QByteArray::number(5 * 16384 + entity); };
+        const QByteArray controllers = "{\"m_steamID\":76561197960265735,\"m_hHeroPawn\":" + pawn(90) + "}\n"
+            "{\"m_steamID\":76561197960265736,\"m_hHeroPawn\":" + pawn(91) + "}\n"
+            "{\"m_steamID\":76561197960265737,\"m_hHeroPawn\":" + pawn(92) + "}\n"
+            "{\"m_steamID\":0,\"m_hHeroPawn\":16777215}\n";
+        // A conta 8 morre aos 100 e 300 s (33 s de pausa entre elas); a 9 tem uma morte a mais no replay.
+        const QByteArray kills = R"({"tick":6432,"entindex_victim":91,"entindex_assisters":[90,95]}
+{"tick":12800,"entindex_victim":92,"entindex_assisters":[90]}
+{"tick":21344,"entindex_victim":91,"entindex_assisters":[]}
+{"tick":25600,"entindex_victim":92,"entindex_assisters":[]}
+{"tick":32000,"entindex_victim":91,"entindex_assisters":[90]}
+)";
+        const QJsonObject meta = QJsonDocument::fromJson(R"({"match_info":{"players":[{"account_id":7,"death_details":[]},
+            {"account_id":8,"death_details":[{"game_time_s":466},{"game_time_s":100},{"game_time_s":300}]},
+            {"account_id":9,"death_details":[{"game_time_s":200}]}]}})").object();
+        const QList<double> times = DeadlockMatch::assistTimes(kills, controllers, meta, 7);
+        QCOMPARE(times, QList<double>({100, 466}));
+        QVERIFY(DeadlockMatch::assistTimes(kills, controllers, meta, 1234).isEmpty());
+        QVERIFY(DeadlockMatch::assistTimes({}, {}, meta, 7).isEmpty());
+
+        DeadlockMatch::Parsed p;
+        p.events = {{50, QStringLiteral("Abate"), true}, {200, QStringLiteral("Morte"), false}};
+        DeadlockMatch::addAssists(p, times, false);
+        QCOMPARE(p.events.size(), 4);
+        QCOMPARE(p.events.at(1).label, QStringLiteral("Assistência"));
+        QVERIFY(!p.events.at(1).highlight);
+
+        // "aeonis" em zstd (quadro com bloco cru); cortado ou inválido = vazio.
+        const QByteArray z = QByteArray::fromHex("28b52ffd2006310000") + "aeonis";
+        QCOMPARE(DeadlockMatch::unzstd(z), QByteArray("aeonis"));
+        QVERIFY(DeadlockMatch::unzstd(z.left(12)).isEmpty());
+        QVERIFY(DeadlockMatch::unzstd("xyz").isEmpty());
+    }
+
+    void deadlockSteamQuota()
+    {
+        // API falsa: sem a partida publicada (404) e com a cota da Steam esgotada (429).
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QStringList asked;
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *s = server.nextPendingConnection();
+            connect(s, &QTcpSocket::readyRead, s, [&asked, s] {
+                const QString path = QString::fromLatin1(s->readAll().split(' ').value(1));
+                asked << path;
+                s->write(path.contains(QLatin1String("disable_steam"))
+                             ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                             : "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 90\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                s->disconnectFromHost();
+            });
+        });
+        using F = DeadlockMatchFetcher;
+        const QDateTime now = QDateTime::currentDateTime();
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("pending.json"));
+        QJsonArray list;
+        for (qint64 id : {1, 2}) {
+            F::Job job;
+            job.matchId = id;
+            job.accountId = 7;
+            job.clockZero = now.addSecs(-3600);
+            job.session = QStringLiteral("s");
+            job.queued = now.addSecs(-F::FirstSteamSeconds - 60);
+            list.append(F::toJson(job));
+        }
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QJsonDocument(list).toJson());
+        f.close();
+        const QString base = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        {
+            F fetcher([] { return EventOptions{}; }, file);
+            fetcher.setApiBase(base);
+            fetcher.resume();
+            QTRY_COMPARE_WITH_TIMEOUT(asked.size(), 3, 15000);
+            QTest::qWait(300);
+        }
+        // Só a primeira partida gasta a cota; a segunda lê apenas o que já foi publicado.
+        const QStringList expected{"/v1/matches/1/metadata?disable_steam=true", "/v1/matches/1/metadata",
+                                   "/v1/matches/2/metadata?disable_steam=true"};
+        QCOMPARE(asked, expected);
+        // Reabrir o app respeita o bloqueio.
+        asked.clear();
+        F again([] { return EventOptions{}; }, file);
+        again.setApiBase(base);
+        again.resume();
+        QTRY_COMPARE_WITH_TIMEOUT(asked.size(), 2, 15000);
+        QTest::qWait(300);
+        QCOMPARE(asked.filter(QStringLiteral("disable_steam")).size(), 2);
+
+        // Bloqueio ativo com a fila vazia (partidas vencidas): continua no arquivo; passado, o arquivo some.
+        const auto resumeWith = [&](const QDateTime &next) {
+            QJsonObject o = list.at(0).toObject();
+            o.insert(QStringLiteral("queued"), now.addSecs(-F::GiveUpSeconds - 60).toUTC().toString(Qt::ISODateWithMs));
+            o.insert(QStringLiteral("steamNext"), next.toUTC().toString(Qt::ISODateWithMs));
+            QFile out(file);
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                out.write(QJsonDocument(QJsonArray{o}).toJson());
+            out.close();
+            for (int i = 0; i < 2; ++i) { // a segunda lê o arquivo que só tem o ritmo
+                F fetcher([] { return EventOptions{}; }, file);
+                fetcher.resume();
+            }
+            return QFileInfo::exists(file);
+        };
+        QVERIFY(resumeWith(now.addSecs(1800)));
+        QVERIFY(!resumeWith(now.addSecs(-10)));
+    }
+
+    void deadlockAssistsNet()
+    {
+        // De verdade (opcional, só leitura): AEONIS_DEADLOCK_NET=partida;conta
+        const QStringList sample = qEnvironmentVariable("AEONIS_DEADLOCK_NET").split(QLatin1Char(';'));
+        if (sample.size() != 2)
+            QSKIP("AEONIS_DEADLOCK_NET não definida");
+        using F = DeadlockMatchFetcher;
+        QTemporaryDir dir;
+        const QString file = dir.filePath(QStringLiteral("pending.json"));
+        F::Job job;
+        job.matchId = sample[0].toLongLong();
+        job.accountId = sample[1].toLongLong();
+        job.clockZero = job.queued = QDateTime::currentDateTime(); // recente: não usa a cota da Steam
+        job.session = QStringLiteral("s");
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(QJsonDocument(QJsonArray{F::toJson(job)}).toJson());
+        f.close();
+        F fetcher([] { return EventOptions{}; }, file);
+        std::optional<F::Result> got;
+        connect(&fetcher, &F::ready, this, [&](const F::Result &r) { got = r; });
+        fetcher.resume();
+        QTRY_VERIFY_WITH_TIMEOUT(got.has_value(), 200000);
+        int assists = 0;
+        for (const auto &[at, e] : got->events)
+            assists += e.label == QStringLiteral("Assistência");
+        QCOMPARE(assists, got->info.value(QStringLiteral("assists")).toInt());
         QVERIFY(!QFileInfo::exists(file));
     }
 

@@ -6,6 +6,7 @@
       "name": "ffmpeg",
       "default-features": false,
       "features": ["avcodec", "avformat", "swresample", "swscale", "nvcodec", "amf", "qsv", "x264", "gpl"]
-    }
+    },
+    "zstd"
   ]
 }

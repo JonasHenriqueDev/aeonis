@@ -1,6 +1,6 @@
 ﻿cmake_minimum_required(VERSION 3.25)
 
-project(Aeonis VERSION 1.5.27 LANGUAGES CXX)
+project(Aeonis VERSION 1.5.28 LANGUAGES CXX)
 # A versão vem sempre do project() (não do cache: um valor antigo em cache gerou um app que se dizia
 # 1.0.0 dentro do pacote 1.1.0 e se atualizava em loop). Só o sufixo de pré-release é opcional.
 set(AEONIS_VERSION_SUFFIX "" CACHE STRING "Sufixo de pré-release (ex.: -beta1)")
@@ -41,6 +41,9 @@ foreach(lib avformat avcodec swscale swresample avutil x264 vpl)
     endif()
 endforeach()
 target_link_libraries(aeonis_ffmpeg INTERFACE mfuuid mfplat ole32 strmiids user32 advapi32 bcrypt ws2_32 secur32 ncrypt crypt32 shlwapi)
+
+# zstd (estático, vcpkg): resultados das consultas ao replay do Deadlock.
+find_package(zstd CONFIG REQUIRED)
 
 # ---------------------------------------------------------------- motor
 # Tudo menos a interface: usado pelo app e pelos testes.
@@ -91,7 +94,7 @@ endif()
 
 target_link_libraries(aeonis_engine PUBLIC
     Qt6::Core Qt6::Gui Qt6::Network
-    aeonis_ffmpeg
+    aeonis_ffmpeg zstd::libzstd
     d3d11 dxgi ole32 mmdevapi avrt dwmapi gdi32 user32 shell32 version winmm)
 
 # ---------------------------------------------------------------- app
