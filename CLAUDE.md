@@ -1,29 +1,20 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+## Fluxo de git e releases
 
-## Fluxo de git
-
-- **Sempre suba as mudanças para a `main`**: depois de commitar, faça push para `origin/main` (em worktree,
-  traga a branch para a `main` e envie). Não deixe o trabalho parado em branches separadas nem abra PR,
-  a menos que o usuário peça.
-- Textos do app, comentários e mensagens de commit são em português (pt-BR).
-- **Toda versão nova vira release no GitHub**: ao mudar `project(Aeonis VERSION x.y.z)` no `CMakeLists.txt`,
-  rode `scripts/package.ps1`, suba para a `main` e crie a release `vx.y.z` com
-  `gh release create vx.y.z --title "Aeonis x.y.z"` anexando os três arquivos de `dist\`
-  (`Aeonis-Setup-x.y.z.exe`, `Aeonis-x.y.z-portable.zip`, `Aeonis-Portable-x.y.z.exe`) e notas em pt-BR no
-  formato das anteriores (Download, Novidades). A atualização automática do app depende do
-  `Aeonis-Setup-*.exe` na release mais recente, e o `package.ps1` recusa empacotar se o `Aeonis.exe` não se
-  apresentar com a versão do pacote (isso já causou um loop de atualização na 1.1.0).
-- **Releases precisam do cliente OAuth do YouTube**: defina `AEONIS_YOUTUBE_CLIENT_ID` e
-  `AEONIS_YOUTUBE_CLIENT_SECRET` (variáveis de ambiente do usuário) antes do `package.ps1`; sem elas o envio
-  ao YouTube sai desativado. Nunca commite esses valores. Uma sessão aberta antes de elas existirem não as
-  herda: carregue do escopo do usuário no processo do build
-  (`foreach ($v in "AEONIS_YOUTUBE_CLIENT_ID","AEONIS_YOUTUBE_CLIENT_SECRET") { Set-Item "env:$v" ([Environment]::GetEnvironmentVariable($v,"User")) }`).
-- **Push e release são automáticos** (autorizado pelo usuário): ao terminar um trabalho, commite, faça push
-  para a `main` e, se o app mudou para o usuário, suba a versão (patch) e publique a release, sem perguntar.
-- Outras sessões também lançam versões: antes de mudar a versão, faça `git fetch --tags` e use a próxima depois
-  da maior release/tag existente.
+- Textos do app, comentários e mensagens de commit em pt-BR.
+- **Tudo automático, sem perguntar** (autorizado pelo usuário): ao terminar, commite e faça push para a `main`
+  (em worktree, traga a branch para a `main`); sem PR nem branch parada. Se o app mudou para o usuário, suba a
+  versão (patch) e publique a release.
+- Versão: `project(Aeonis VERSION x.y.z)` no `CMakeLists.txt`. Outras sessões também lançam versões: antes,
+  `git fetch --tags` e use a próxima depois da maior tag.
+- Release: `scripts/package.ps1`, push na `main` e `gh release create vx.y.z --title "Aeonis x.y.z"` com os três
+  arquivos de `dist\` (`Aeonis-Setup-x.y.z.exe`, `Aeonis-x.y.z-portable.zip`, `Aeonis-Portable-x.y.z.exe`) e notas em
+  pt-BR no formato das anteriores (Download, Novidades). O AutoUpdater depende do `Aeonis-Setup-*.exe` da release
+  mais recente; o `package.ps1` recusa empacotar se o `Aeonis.exe` não se apresentar com a versão do pacote.
+- **Releases precisam do cliente OAuth do YouTube** (`AEONIS_YOUTUBE_CLIENT_ID`/`_SECRET`, variáveis do usuário;
+  nunca commitar). Sessão aberta antes delas existirem não as herda: carregue no processo do build com
+  `foreach ($v in "AEONIS_YOUTUBE_CLIENT_ID","AEONIS_YOUTUBE_CLIENT_SECRET") { Set-Item "env:$v" ([Environment]::GetEnvironmentVariable($v,"User")) }`.
 
 ## Comandos
 
@@ -55,6 +46,10 @@ build só traz a janela dele para frente. Pode fechá-lo para testar (`Stop-Proc
 fim (`%LOCALAPPDATA%\Programs\Aeonis\Aeonis.exe --minimized`). A build precisa do Qt no `PATH` (sem ele sai
 com 0xC0000135); `Aeonis.exe --ui-screenshot arquivo.png [--open página]` abre a janela, salva a imagem
 após 6 s e encerra.
+
+**Nunca rode o `Aeonis.exe` (nem `--ui-screenshot`) com `AEONIS_DATA` numa pasta vazia/temporária**: sem o
+`saved.json` real, o limite de armazenamento apaga de vez (sem Lixeira) vídeos marcados como salvos. Para
+testar a UI use os dados reais; `AEONIS_DATA` temporário só serve para o `tst_core`.
 
 ## Arquitetura
 
@@ -106,11 +101,7 @@ grava depois de todos os arquivos: sem esse marcador da versão atual, o app rei
 `project(Aeonis VERSION x.y.z)` no `CMakeLists.txt`.
 
 ## Revisão e testes
-Ao terminar uma funcionalidade completa, chame o subagente
-testador e depois o revisor. Não chame para mudanças
-pequenas (texto, estilo, renomear variável, ajuste de
-configuração). Corrija os problemas que eles apontarem.
-Depois de corrigir, rode só o testador de novo, não o
-revisor. Se eu disser "sem revisão", pule os dois.
 
-O revisor não tem Bash: passe a ele a saída de `git diff` (e os arquivos novos) na mensagem.
+Ao terminar uma funcionalidade completa, chame o subagente testador e depois o revisor (não para mudanças
+pequenas: texto, estilo, renomear, configuração). Corrija o que apontarem e rode só o testador de novo. Se o
+usuário disser "sem revisão", pule os dois. O revisor não tem Bash: passe o `git diff` (e os arquivos novos).
