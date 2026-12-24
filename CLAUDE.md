@@ -16,6 +16,10 @@
   nunca commitar). Sessão aberta antes delas existirem não as herda: carregue no processo do build com
   `foreach ($v in "AEONIS_YOUTUBE_CLIENT_ID","AEONIS_YOUTUBE_CLIENT_SECRET") { Set-Item "env:$v" ([Environment]::GetEnvironmentVariable($v,"User")) }`.
 
+**GitHub Actions** (`.github/workflows/build.yml`): cada push na `main` ou em `claude/**` compila, testa e guarda o
+instalador por 5 dias. Serve para conferir sem o PC; ele sai sem o cliente OAuth do YouTube, então **nunca publique
+release com esse instalador**. Qt e commit do vcpkg estão fixados no workflow: mude junto com os do PC.
+
 ## Comandos
 
 Windows only. Requer Visual Studio 2022/2026 (C++), Qt 6.8+ MSVC com Qt Multimedia (padrão
