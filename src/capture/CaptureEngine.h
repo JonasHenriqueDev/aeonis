@@ -37,6 +37,7 @@ class VideoEncoder;
 struct ClipResult {
     QString path;
     double duration = 0;
+    bool kept = false; // a gravação longa falhou, mas os segmentos ficaram guardados para recuperar depois
     explicit operator bool() const { return !path.isEmpty(); }
 };
 
@@ -79,9 +80,14 @@ public:
     QDateTime recordingSince() const;
 
     /// Recupera gravações longas interrompidas (queda de energia, crash) e limpa buffers órfãos.
-    /// Cada buffer tem poucas tentativas; `cancel` interrompe (saída do app) sem gastar uma.
+    /// Cada buffer tem poucas tentativas; `cancel` interrompe (saída do app) sem gastar uma. `postponed`: ficou
+    /// para a próxima abertura por falta de espaço ou de acesso à pasta de vídeos.
     static void recoverLeftovers(const std::function<void(const ClipResult &, const QString &game)> &recovered,
-                                 const std::atomic<bool> *cancel = nullptr);
+                                 const std::atomic<bool> *cancel = nullptr,
+                                 const std::function<void(const QString &game)> &postponed = {});
+    /// Tira do buffer os segmentos `first`..`last` de uma gravação que não virou MP4 e os deixa numa pasta
+    /// própria, com recording.json, para o recoverLeftovers da próxima abertura.
+    static bool keepForRecovery(const QString &dir, int first, int last, const QString &game, const QString &outputDir);
 
 signals:
     void failed(const QString &message);

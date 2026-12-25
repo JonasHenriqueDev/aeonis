@@ -1,6 +1,5 @@
 # Compila e testa o Aeonis no Windows, sem depender do PC.
-# Não publica nada: a release continua saindo do scripts/package.ps1 no PC, que tem o cliente OAuth
-# do YouTube. O instalador gerado aqui sai SEM ele e serve só para testar.
+# Não publica nada: a release continua saindo do scripts/package.ps1 no PC. O instalador gerado aqui serve só para testar.
 name: Build
 
 on:

@@ -3,10 +3,12 @@
 #include "core/Paths.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -143,6 +145,8 @@ void AutoUpdater::check()
                 url = asset.value(QLatin1String("browser_download_url")).toString();
                 name = asset.value(QLatin1String("name")).toString();
                 m_assetSize = asset.value(QLatin1String("size")).toInteger();
+                const QString digest = asset.value(QLatin1String("digest")).toString();
+                m_assetSha256 = digest.startsWith(QLatin1String("sha256:")) ? digest.mid(7).toLower().toLatin1() : QByteArray();
                 break;
             }
         }
@@ -172,10 +176,26 @@ bool AutoUpdater::ready() const
 {
     if (m_assetName.isEmpty())
         return false;
-    QFile f(installerPath());
-    if (!f.open(QIODevice::ReadOnly) || f.size() < 1'000'000 || (m_assetSize > 0 && f.size() != m_assetSize))
+    return validInstaller(installerPath());
+}
+
+bool AutoUpdater::validInstaller(const QString &path) const
+{
+    QFile f(path);
+    if (m_assetSha256.isEmpty() || !f.open(QIODevice::ReadOnly) || f.size() < 1'000'000
+        || (m_assetSize > 0 && f.size() != m_assetSize) || f.peek(2) != "MZ")
         return false;
-    return f.read(2) == "MZ";
+    const QString key = QStringLiteral("%1|%2|%3|%4").arg(path).arg(f.size())
+                            .arg(QFileInfo(path).lastModified().toMSecsSinceEpoch()).arg(QString::fromLatin1(m_assetSha256));
+    if (key == m_verified)
+        return true;
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&f) || hash.result().toHex() != m_assetSha256) {
+        Log::warn(QStringLiteral("Atualização: o SHA-256 de %1 não confere com o da release.").arg(path));
+        return false;
+    }
+    m_verified = key;
+    return true;
 }
 
 void AutoUpdater::prefetch()
@@ -256,11 +276,8 @@ void AutoUpdater::download(bool installAfter, bool reopenWindow)
         };
         if (reply->error() != QNetworkReply::NoError)
             return failed(QStringLiteral("Falha no download (%1).").arg(reply->errorString()));
-        QFile check(partPath);
-        if (!check.open(QIODevice::ReadOnly) || check.size() < 1'000'000 || check.read(2) != "MZ"
-            || (m_assetSize > 0 && check.size() != m_assetSize))
+        if (!validInstaller(partPath))
             return failed(QStringLiteral("O instalador baixado é inválido."));
-        check.close();
         QFile::remove(installerPath());
         if (!QFile::rename(partPath, installerPath()))
             return failed(QStringLiteral("Não foi possível salvar o instalador."));

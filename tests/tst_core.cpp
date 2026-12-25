@@ -2,6 +2,7 @@
 // destaques, atalhos, nomes de arquivo, limite de armazenamento e o caminho segmentos -> MP4.
 
 #include "app/Hotkeys.h"
+#include "capture/CaptureEngine.h"
 #include "capture/Clips.h"
 #include "capture/SegmentWriter.h"
 #include "core/Library.h"
@@ -14,7 +15,6 @@
 #include "games/GameCatalog.h"
 #include "games/Highlighter.h"
 #include "share/LinkShare.h"
-#include "share/YouTube.h"
 #include "ui/LibraryModel.h"
 
 #include <QDir>
@@ -869,6 +869,36 @@ private slots:
             QVERIFY(QFile::exists(s));
             segs << s;
         }
+
+        // Gravação que não virou MP4: os segmentos saem do buffer e esperam até dar para salvar.
+        {
+            const QString live = Paths::buffer() + QStringLiteral("/teste");
+            QVERIFY(QDir().mkpath(live));
+            for (const QString &s : segs)
+                QVERIFY(QFile::copy(s, live + QLatin1Char('/') + QFileInfo(s).fileName()));
+            QTemporaryDir videos;
+            const QString blocker = videos.path() + QStringLiteral("/bloqueio"); // arquivo no lugar da pasta
+            QFile b(blocker);
+            QVERIFY(b.open(QIODevice::WriteOnly));
+            b.close();
+            QVERIFY(CaptureEngine::keepForRecovery(live, 1, 2, QStringLiteral("Jogo"), blocker));
+            QVERIFY(QFile::exists(live + QStringLiteral("/seg_000000.ts")));
+            QVERIFY(!QFile::exists(live + QStringLiteral("/seg_000001.ts")));
+            QVERIFY(QDir(live).removeRecursively());
+            int recovered = 0, postponed = 0;
+            auto run = [&] {
+                CaptureEngine::recoverLeftovers([&](const ClipResult &r, const QString &) { recovered += QFile::exists(r.path); },
+                                                nullptr, [&](const QString &) { ++postponed; });
+            };
+            for (int i = 0; i < 4; ++i) // mais que MaxRecoverAttempts: adiar não gasta tentativa
+                run();
+            QCOMPARE(postponed, 4);
+            QCOMPARE(recovered, 0);
+            QVERIFY(QFile::remove(blocker));
+            run();
+            QCOMPARE(recovered, 1);
+            QVERIFY(QDir(Paths::buffer()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
+        }
         const QString mp4 = dir.path() + "/out.mp4";
         const Media::RemuxResult r = Media::concat(segs, mp4);
         QVERIFY2(r.ok, qPrintable(r.error));
@@ -937,26 +967,6 @@ private slots:
         av_packet_free(&pkt);
         avcodec_free_context(&v);
         avcodec_free_context(&a);
-    }
-
-    void youtubeRules()
-    {
-        // PKCE: exemplo do apêndice B da RFC 7636.
-        QCOMPARE(YouTube::pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
-                 QByteArray("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"));
-        // Título: sem < >, espaços normalizados, no máximo 100 caracteres, nunca vazio.
-        QCOMPARE(YouTube::sanitizeTitle(QStringLiteral("  Pentakill  <LoL>  ")), QStringLiteral("Pentakill ‹LoL›"));
-        QCOMPARE(YouTube::sanitizeTitle(QString(150, QLatin1Char('a'))).size(), 100);
-        QCOMPARE(YouTube::sanitizeTitle(QStringLiteral("   ")), QStringLiteral("Clipe do Aeonis"));
-        // Descrição: limite de 5000 bytes em UTF-8.
-        QVERIFY(YouTube::sanitizeDescription(QString(3000, QChar(0x00E9))).toUtf8().size() <= 5000);
-        // Tags: separadas por vírgula, sem repetidas nem vazias.
-        QCOMPARE(YouTube::parseTags(QStringLiteral("League of Legends, pentakill,,PENTAKILL, <x>")),
-                 QStringList({QStringLiteral("League of Legends"), QStringLiteral("pentakill"), QStringLiteral("x")}));
-        QVERIFY(YouTube::parseTags(QString(600, QLatin1Char('a'))).isEmpty());
-        // Range de uma resposta 308.
-        QCOMPARE(YouTube::confirmedBytes("bytes=0-8388607"), qint64(8388608));
-        QCOMPARE(YouTube::confirmedBytes(""), qint64(0));
     }
 
     void linkShareRules()

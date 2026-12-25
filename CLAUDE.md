@@ -11,14 +11,11 @@
 - Release: `scripts/package.ps1`, push na `main` e `gh release create vx.y.z --title "Aeonis x.y.z"` com os três
   arquivos de `dist\` (`Aeonis-Setup-x.y.z.exe`, `Aeonis-x.y.z-portable.zip`, `Aeonis-Portable-x.y.z.exe`) e notas em
   pt-BR no formato das anteriores (Download, Novidades). O AutoUpdater depende do `Aeonis-Setup-*.exe` da release
-  mais recente; o `package.ps1` recusa empacotar se o `Aeonis.exe` não se apresentar com a versão do pacote.
-- **Releases precisam do cliente OAuth do YouTube** (`AEONIS_YOUTUBE_CLIENT_ID`/`_SECRET`, variáveis do usuário;
-  nunca commitar). Sessão aberta antes delas existirem não as herda: carregue no processo do build com
-  `foreach ($v in "AEONIS_YOUTUBE_CLIENT_ID","AEONIS_YOUTUBE_CLIENT_SECRET") { Set-Item "env:$v" ([Environment]::GetEnvironmentVariable($v,"User")) }`.
+  mais recente e só instala se o SHA-256 bater com o `digest` da release; o `package.ps1` recusa empacotar se o
+  `Aeonis.exe` não se apresentar com a versão do pacote.
 
 **GitHub Actions** (`.github/workflows/build.yml`): cada push na `main` ou em `claude/**` compila, testa e guarda o
-instalador por 5 dias. Serve para conferir sem o PC; ele sai sem o cliente OAuth do YouTube, então **nunca publique
-release com esse instalador**. Qt e commit do vcpkg estão fixados no workflow: mude junto com os do PC.
+instalador por 5 dias. Serve para conferir sem o PC. Qt e commit do vcpkg estão fixados no workflow: mude junto com os do PC.
 
 ## Comandos
 
@@ -64,17 +61,16 @@ Um processo só, C++20 + Qt 6 + FFmpeg (libav* linkado estaticamente via vcpkg).
 - **Captura** (`src/capture/CaptureEngine`): Desktop Duplication → encoder de hardware recebendo a textura
   D3D11 (NVENC/AMF zero-copy; QSV/x264 como alternativa) → segmentos MPEG-TS de 2 s em disco com o áudio
   (`audio/AudioMixer`, WASAPI → AAC). Replay buffer, clipes e gravação longa saem desses mesmos segmentos
-  por concatenação sem re-encode. Os métodos bloqueiam: são chamados de uma thread de trabalho.
+  por concatenação sem re-encode. Se a gravação longa não puder ser salva, os segmentos vão para `<buffer>-pendente-N`
+  (`keepForRecovery`) e saem na próxima abertura. Os métodos bloqueiam: são chamados de uma thread de trabalho.
 - **Controlador** (`src/app/App`): app de bandeja que vive sempre. Detecta jogos (`games/GameWatcher`),
   liga/desliga a captura e salva clipes. Toda operação da captura passa por uma fila serial (`enqueue`,
   `QThreadPool` com 1 thread) para manter a ordem (ex.: destaque pendente salvo antes de encerrar a sessão).
 - **Destaques**: `games/EventSources` (APIs locais do LoL e Game State Integration do CS2) emite eventos;
   cada evento vira `Library::event` (marcador na linha do tempo) e, conforme o `CaptureMode`, vai para o
   `Highlighter`, que junta eventos próximos num único clipe.
-- **YouTube** (`share/YouTube`): login OAuth no navegador (loopback 127.0.0.1 + PKCE), token no Gerenciador de
-  Credenciais do Windows, upload resumable em partes de 8 MB; links enviados em `youtube.json`. Fora da UI desde a 1.5.20
-  (`qml/YouTubeDialog` sem uso): o player usa **Copiar link** só em clipes (`share/LinkShare`, qu.ax anônimo e permanente, até 250 MB; acima
-  comprime com `Media::compressTo`), links em `links.json`. `AEONIS_NET_TEST=1` faz o `tst_core` enviar de verdade.
+- **Copiar link** (`share/LinkShare`, só clipes): qu.ax anônimo e permanente, até 250 MB; acima comprime com `Media::compressTo`;
+  links em `links.json`. `AEONIS_NET_TEST=1` faz o `tst_core` enviar de verdade. O envio ao YouTube foi removido.
 - **Histórico** (`core/Library`): `%LOCALAPPDATA%\Aeonis\library.jsonl`, append-only, no formato da antiga
   versão C# (sessões, clipes, eventos) mais `info` (campeão, KDA, fila, resultado e o 0:00 do relógio do LoL;
   o último da sessão vale). `ui/LibraryModel` varre a pasta de vídeos e cruza com esse histórico para montar

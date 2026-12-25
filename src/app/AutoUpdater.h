@@ -1,6 +1,6 @@
 #pragma once
 // Atualização pelo GitHub Releases: consulta a última versão, baixa o Aeonis-Setup-x.y.z.exe e roda
-// o instalador em modo silencioso (ele reabre o Aeonis no fim). Só fala com api.github.com/github.com.
+// o instalador em modo silencioso (ele reabre o Aeonis no fim), depois de conferir o SHA-256. Só fala com api.github.com/github.com.
 // No modo automático o download acontece em segundo plano, com o app funcionando; a tela de
 // atualização só aparece nos segundos da instalação. Um instalador já baixado é reaproveitado.
 
@@ -74,6 +74,7 @@ private:
     void download(bool installAfter, bool reopenWindow);
     void launch(bool reopenWindow);
     QString installerPath() const;
+    bool validInstaller(const QString &path) const;
 
     QNetworkAccessManager m_net;
     QPointer<QNetworkReply> m_reply;
@@ -83,6 +84,8 @@ private:
     QString m_assetUrl;
     QString m_assetName;
     qint64 m_assetSize = 0;
+    QByteArray m_assetSha256; // hex, do campo `digest` da release no GitHub
+    mutable QString m_verified; // instalador já conferido (caminho|tamanho|data|hash): não recalcula à toa
     qreal m_progress = -1;
     bool m_busy = false;
     bool m_notified = false;

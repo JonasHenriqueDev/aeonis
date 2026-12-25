@@ -16,7 +16,6 @@
 #include "games/GameWatcher.h"
 #include "games/Highlighter.h"
 #include "share/LinkShare.h"
-#include "share/YouTube.h"
 #include "ui/Backend.h"
 
 #include <QClipboard>
@@ -145,22 +144,6 @@ App::App(bool minimized, QObject *parent) : QObject(parent), m_settings(Settings
             showWindow(QStringLiteral("about"));
     });
 
-    // Envio ao YouTube: vive no App para continuar com a janela fechada. YouTubeClientId/Secret no
-    // settings.json trocam o cliente OAuth embutido (para quem usa um projeto próprio no Google Cloud).
-    m_youtube = new YouTube(m_settings.extra.value(QStringLiteral("YouTubeClientId")).toString(),
-                            m_settings.extra.value(QStringLiteral("YouTubeClientSecret")).toString(), this);
-    connect(m_youtube, &YouTube::connectFinished, this, [this](bool ok, const QString &message) {
-        if (!message.isEmpty())
-            emit toast(message, ok ? QStringLiteral("info") : QStringLiteral("error"));
-    });
-    connect(m_youtube, &YouTube::uploadFinished, this, [this](bool ok, const QString &path, const QString &url, const QString &message) {
-        emit toast(message, ok ? QStringLiteral("info") : QStringLiteral("error"));
-        if (!m_window->isOpen())
-            notify(ok ? QStringLiteral("Enviado para o YouTube") : QStringLiteral("Envio para o YouTube"),
-                   ok ? QStringLiteral("%1\n%2").arg(QFileInfo(path).fileName(), url) : message,
-                   ok ? QSystemTrayIcon::Information : QSystemTrayIcon::Critical);
-    });
-
     // "Copiar link" (qu.ax): também segue com a janela fechada; o link vai para a área de transferência.
     m_linkShare = new LinkShare(this);
     connect(m_linkShare, &LinkShare::finished, this, [this](bool ok, const QString &path, const QString &url, const QString &message, bool reused) {
@@ -182,11 +165,16 @@ App::App(bool minimized, QObject *parent) : QObject(parent), m_settings(Settings
         SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN);
         Clips::removePartials(outputDir);
         QList<QPair<ClipResult, QString>> recovered;
+        int postponed = 0;
         CaptureEngine::recoverLeftovers([&](const ClipResult &r, const QString &game) { recovered.append({r, game}); },
-                                        &m_cancelRecovery);
+                                        &m_cancelRecovery, [&](const QString &) { ++postponed; });
         SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
-        return recovered;
-    }, [this](QList<QPair<ClipResult, QString>> recovered) {
+        return std::make_pair(recovered, postponed);
+    }, [this](std::pair<QList<QPair<ClipResult, QString>>, int> result) {
+        const auto &[recovered, postponed] = result;
+        if (postponed > 0)
+            notify(QStringLiteral("Gravação esperando para ser salva"),
+                   QStringLiteral("Falta espaço ou acesso à pasta de vídeos. Libere e abra o Aeonis de novo."), QSystemTrayIcon::Critical);
         for (const auto &[r, game] : recovered) {
             Library::clipSaved(QString(), r.path, QStringLiteral("full"), QStringLiteral("Recuperado"),
                                QDateTime::currentDateTime(), r.duration);
@@ -221,6 +209,16 @@ void App::notify(const QString &title, const QString &text, QSystemTrayIcon::Mes
 {
     if (m_settings.notifications || icon == QSystemTrayIcon::Critical)
         m_tray->notify(title, text, icon);
+}
+
+void App::notifyRecordingFailed(const ClipResult &r)
+{
+    if (r.kept)
+        notify(QStringLiteral("A gravação ainda não foi salva"),
+               QStringLiteral("Confira o espaço em disco e a pasta de vídeos. Ela está guardada e o Aeonis tenta de novo ao abrir."),
+               QSystemTrayIcon::Critical);
+    else
+        notify(QStringLiteral("Falha ao salvar gravação"), QStringLiteral("Veja o log para detalhes."), QSystemTrayIcon::Critical);
 }
 
 QString App::labelOf(const QString &path)
@@ -430,6 +428,8 @@ void App::onMatchStarted()
                                s.whole.duration, s.wholeStart);
             enforceQuota();
             emit libraryChanged();
+        } else if (s.whole.kept) {
+            notifyRecordingFailed(s.whole);
         }
         Library::sessionEnded(s.previous);
         Library::sessionStarted(s.session, game, exe);
@@ -446,6 +446,7 @@ void App::onMatchEnded(double ago)
         QString session, next;
         QDateTime start;
         ClipResult result;
+        bool failed = false;
     };
     m_highlighter->flush();
     const QDateTime requestedAt = QDateTime::currentDateTime();
@@ -467,7 +468,9 @@ void App::onMatchEnded(double ago)
         e.session = m_engine.sessionId();
         if (m_pin == Pin::Match) {
             e.start = m_engine.recordingSince();
+            const bool recording = m_engine.recording();
             e.result = m_engine.endRecording(until);
+            e.failed = recording && !e.result;
         }
         m_pin = Pin::None;
         e.next = m_engine.newSession(); // saguão e próxima partida ficam fora desta
@@ -480,6 +483,8 @@ void App::onMatchEnded(double ago)
                                e.result.duration, e.start);
             notify(QStringLiteral("Partida salva"), QFileInfo(e.result.path).fileName());
             enforceQuota();
+        } else if (e.failed) {
+            notifyRecordingFailed(e.result);
         }
         if (e.result || m_lastClipSession == e.session)
             m_lastMatchSession = e.session;
@@ -502,6 +507,7 @@ void App::stopEngineAndReport(Done then)
         QString session;
         QDateTime recordingStart;
         bool wasRunning = false;
+        bool failed = false;
     };
     const QDateTime requestedAt = QDateTime::currentDateTime();
     enqueue([this] {
@@ -509,7 +515,9 @@ void App::stopEngineAndReport(Done then)
         s.session = m_engine.sessionId();
         s.recordingStart = m_engine.recordingSince();
         s.wasRunning = m_engine.running();
+        const bool recording = m_engine.recording();
         s.recording = m_engine.stop();
+        s.failed = recording && !s.recording;
         m_pin = Pin::None;
         return s;
     }, [this, requestedAt, then = std::move(then)](Stopped s) {
@@ -518,6 +526,8 @@ void App::stopEngineAndReport(Done then)
                                s.recording.duration, s.recordingStart);
             notify(QStringLiteral("Partida salva"), QFileInfo(s.recording.path).fileName());
             enforceQuota();
+        } else if (s.failed) {
+            notifyRecordingFailed(s.recording);
         }
         if (s.wasRunning)
             Library::sessionEnded(s.session);
@@ -531,6 +541,9 @@ void App::stopEngineAndReport(Done then)
 void App::splitLongRecording()
 {
     if (m_splitting || m_exiting || !m_engine.recording())
+        return;
+    // Dividir falhou há pouco (ex.: disco cheio): não regrava uma hora de vídeo a cada minuto.
+    if (m_splitRetryAt.isValid() && QDateTime::currentDateTime() < m_splitRetryAt)
         return;
     const QDateTime since = m_engine.recordingSince();
     if (!since.isValid() || since.secsTo(QDateTime::currentDateTime()) < CaptureEngine::PartSeconds)
@@ -549,6 +562,7 @@ void App::splitLongRecording()
         return p;
     }, [this, requestedAt](Part p) {
         m_splitting = false;
+        m_splitRetryAt = p.result ? QDateTime() : QDateTime::currentDateTime().addSecs(10 * 60);
         if (!p.result)
             return;
         Library::clipSaved(p.session, p.result.path, QStringLiteral("full"), labelOf(p.result.path), requestedAt,
@@ -626,7 +640,7 @@ void App::toggleRecording()
             notify(QStringLiteral("Gravação salva"), QFileInfo(e.result.path).fileName());
             enforceQuota();
         } else {
-            notify(QStringLiteral("Falha ao salvar gravação"), QStringLiteral("Veja o log para detalhes."), QSystemTrayIcon::Critical);
+            notifyRecordingFailed(e.result);
         }
         emit libraryChanged();
         if (!m_activeGame && !m_settings.alwaysOnBuffer)

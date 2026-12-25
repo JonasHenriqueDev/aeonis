@@ -25,7 +25,6 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantMap library READ library NOTIFY libraryChanged)
     Q_PROPERTY(QVariantList settingsFields READ settingsFields NOTIFY settingsChanged)
     Q_PROPERTY(QObject *updater READ updater CONSTANT)
-    Q_PROPERTY(QObject *youtube READ youtube CONSTANT)
     Q_PROPERTY(QObject *linkShare READ linkShare CONSTANT)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     /// Deadlock instalado sem -condebug: { installed, known, condebug, dismissed } para o aviso da janela.
@@ -37,7 +36,6 @@ public:
     QVariantMap library() const { return m_library; }
     QVariantList settingsFields() const;
     QObject *updater() const;
-    QObject *youtube() const;
     QObject *linkShare() const;
     bool loading() const { return m_loading; }
     QVariantMap deadlock() const { return m_deadlock; }
@@ -61,9 +59,6 @@ public:
     Q_INVOKABLE void clipsFromEvents(const QString &path, const QVariantList &events, bool compress = false);
     Q_INVOKABLE void setSaved(const QStringList &paths, bool saved);
     Q_INVOKABLE bool saveSettings(const QVariantMap &values);
-    /// Envia o vídeo ao YouTube. `video`: title, description, tags (separadas por vírgula),
-    /// privacy (public | unlisted | private) e madeForKids.
-    Q_INVOKABLE void uploadToYouTube(const QString &path, const QVariantMap &video);
     /// "Copiar link" (só clipes, não partidas completas): envia ao qu.ax (comprimindo acima de 250 MB)
     /// e copia o link; reaproveita o link se o arquivo já foi enviado.
     Q_INVOKABLE void shareLink(const QString &path);
@@ -73,8 +68,6 @@ public:
     Q_INVOKABLE void checkDeadlock();
     /// "Não mostrar de novo" no aviso do Deadlock.
     Q_INVOKABLE void dismissDeadlockTip();
-    /// Abre um link do YouTube no navegador.
-    Q_INVOKABLE void openYouTube(const QString &url);
     Q_INVOKABLE void saveClipNow();
     Q_INVOKABLE void toggleRecording();
     Q_INVOKABLE QString folderUrl(const QString &path) const;

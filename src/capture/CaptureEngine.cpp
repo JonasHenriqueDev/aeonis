@@ -17,6 +17,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QStorageInfo>
 #include <QUuid>
 
 #include <algorithm>
@@ -75,6 +76,9 @@ void writePin(const QString &dir, const QString &game, int start, const QString 
         f.commit();
     }
 }
+
+/// Folga além do tamanho dos segmentos para o MP4 caber (o faststart também regrava o índice).
+constexpr qint64 SpareBytes = 64 * 1024 * 1024;
 
 } // namespace
 
@@ -356,6 +360,7 @@ ClipResult CaptureEngine::stop()
         m_running = false;
         m_dir.clear();
     }
+    // Se a gravação foi guardada, os segmentos dela já saíram desta pasta (keepForRecovery).
     if (!QDir(dir).removeRecursively())
         Log::warn(QStringLiteral("Não foi possível limpar %1").arg(dir));
     Log::info(QStringLiteral("Captura encerrada."));
@@ -532,8 +537,12 @@ ClipResult CaptureEngine::finishRecording(const QString &dir, const QDateTime &u
     }
     const QString label = game == QLatin1String("Desktop") ? QStringLiteral("Gravação") : QStringLiteral("Partida");
     ClipResult r;
-    if (!pick.empty())
+    if (!pick.empty()) {
         r = concat(pick, Clips::newPath(outputDir, game, label));
+        // Disco cheio, pasta indisponível...: os segmentos são a única cópia da gravação.
+        if (!r)
+            r.kept = keepForRecovery(dir, pick.front().index, pick.back().index, game, outputDir);
+    }
     {
         std::lock_guard lock(m_mutex);
         m_pinStart.reset();
@@ -542,6 +551,30 @@ ClipResult CaptureEngine::finishRecording(const QString &dir, const QDateTime &u
     }
     --m_busy;
     return r;
+}
+
+bool CaptureEngine::keepForRecovery(const QString &dir, int first, int last, const QString &game, const QString &outputDir)
+{
+    const QString kept = dir + QStringLiteral("-pendente-%1").arg(first);
+    if (!QDir().mkpath(kept)) {
+        Log::error(QStringLiteral("Não foi possível guardar a gravação em %1").arg(kept));
+        return false;
+    }
+    writePin(kept, game, first, outputDir);
+    int moved = 0, lost = 0;
+    for (const Segment &s : listSegments(dir)) {
+        if (s.index < first || s.index > last)
+            continue;
+        const QString target = kept + QLatin1Char('/') + QFileInfo(s.path).fileName();
+        // Renomear não gasta disco. O segmento ainda aberto pelo gravador não pode ser movido: copia.
+        if (QFile::rename(s.path, target) || QFile::copy(s.path, target))
+            ++moved;
+        else
+            ++lost;
+    }
+    Log::warn(QStringLiteral("Gravação guardada em %1 para recuperar na próxima abertura (%2 segmentos, %3 perdidos).")
+                  .arg(kept).arg(moved).arg(lost));
+    return moved > 0;
 }
 
 void CaptureEngine::updateSettings(const Settings &settings)
@@ -587,7 +620,7 @@ QDateTime CaptureEngine::recordingSince() const
 }
 
 void CaptureEngine::recoverLeftovers(const std::function<void(const ClipResult &, const QString &)> &recovered,
-                                     const std::atomic<bool> *cancel)
+                                     const std::atomic<bool> *cancel, const std::function<void(const QString &)> &postponed)
 {
     const QFileInfoList dirs = QDir(Paths::buffer()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QFileInfo &d : dirs) {
@@ -620,6 +653,18 @@ void CaptureEngine::recoverLeftovers(const std::function<void(const ClipResult &
                 }
                 const size_t to = std::min(segs.size(), from + partSegments);
                 const std::vector<Segment> part(segs.begin() + from, segs.begin() + to);
+                // Sem espaço ou sem a pasta de destino (HD externo desligado): espera a próxima abertura sem
+                // gastar tentativa, porque o buffer é a única cópia da gravação.
+                qint64 bytes = SpareBytes;
+                for (const Segment &s : part)
+                    bytes += QFileInfo(s.path).size();
+                if (!QDir().mkpath(outputDir) || QStorageInfo(outputDir).bytesAvailable() < bytes) {
+                    Log::warn(QStringLiteral("Recuperação de %1 adiada: sem espaço ou sem acesso a %2.").arg(dir, outputDir));
+                    retry = true;
+                    if (postponed)
+                        postponed(game);
+                    break;
+                }
                 // Conta a tentativa antes de começar: se o app for fechado à força no meio, a próxima
                 // abertura sabe disso e não fica regravando o mesmo trecho a cada início.
                 writePin(dir, game, part.front().index, outputDir, attempts + 1);

@@ -13,7 +13,6 @@
 #include "games/GameCatalog.h"
 #include "games/Highlighter.h"
 #include "share/LinkShare.h"
-#include "share/YouTube.h"
 
 #include <QDesktopServices>
 #include <QDir>
@@ -59,7 +58,6 @@ QVariantList Backend::settingsFields() const { return SettingsSchema::fields(m_a
 
 QObject *Backend::updater() const { return m_app->updater(); }
 
-QObject *Backend::youtube() const { return m_app->youtube(); }
 
 QObject *Backend::linkShare() const { return m_app->linkShare(); }
 
@@ -337,22 +335,6 @@ bool Backend::saveSettings(const QVariantMap &values)
     return true;
 }
 
-void Backend::uploadToYouTube(const QString &path, const QVariantMap &video)
-{
-    const QString v = safeVideo(path);
-    if (v.isEmpty())
-        return;
-    YouTube::Video meta;
-    meta.title = video.value(QStringLiteral("title")).toString();
-    meta.description = video.value(QStringLiteral("description")).toString();
-    meta.tags = YouTube::parseTags(video.value(QStringLiteral("tags")).toString());
-    const QString privacy = video.value(QStringLiteral("privacy")).toString();
-    if (privacy == QLatin1String("public") || privacy == QLatin1String("private"))
-        meta.privacy = privacy;
-    meta.madeForKids = video.value(QStringLiteral("madeForKids")).toBool();
-    m_app->youtube()->upload(v, meta);
-}
-
 void Backend::shareLink(const QString &path)
 {
     const QString v = safeVideo(path);
@@ -390,13 +372,6 @@ void Backend::dismissDeadlockTip()
     m_app->setExtra(QStringLiteral("DeadlockTipDismissed"), true);
     m_deadlock.insert(QStringLiteral("dismissed"), true);
     emit deadlockChanged();
-}
-
-void Backend::openYouTube(const QString &url)
-{
-    const QUrl u(url);
-    if (u.scheme() == QLatin1String("https") && (u.host() == QLatin1String("youtu.be") || u.host().endsWith(QLatin1String("youtube.com"))))
-        QDesktopServices::openUrl(u);
 }
 
 void Backend::saveClipNow() { m_app->saveManualClip(); }

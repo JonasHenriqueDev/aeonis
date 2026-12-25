@@ -34,7 +34,6 @@ class Highlighter;
 class Hotkeys;
 class TrayIcon;
 class WindowHost;
-class YouTube;
 class LinkShare;
 
 class App : public QObject {
@@ -50,7 +49,6 @@ public:
     void setExtra(const QString &key, const QJsonValue &value);
     QVariantMap status() const;
     AutoUpdater *updater() const { return m_updater; }
-    YouTube *youtube() const { return m_youtube; }
     LinkShare *linkShare() const { return m_linkShare; }
 
     void showWindow(const QString &page);
@@ -96,6 +94,8 @@ private:
     void registerHotkeys();
     void enforceQuota();
     void updateUi();
+    /// Gravação longa que não virou MP4: diz se ela ficou guardada para a próxima abertura.
+    void notifyRecordingFailed(const ClipResult &r);
     void notify(const QString &title, const QString &text, QSystemTrayIcon::MessageIcon icon = QSystemTrayIcon::Information);
     static QString labelOf(const QString &path);
 
@@ -109,7 +109,6 @@ private:
     TrayIcon *m_tray = nullptr;
     EventSource *m_events = nullptr;
     AutoUpdater *m_updater = nullptr;
-    YouTube *m_youtube = nullptr;
     LinkShare *m_linkShare = nullptr;
     Backend *m_backend = nullptr;
     WindowHost *m_window = nullptr;
@@ -126,6 +125,7 @@ private:
     bool m_starting = false;
     bool m_exiting = false;
     bool m_splitting = false;
+    QDateTime m_splitRetryAt; // depois de uma divisão que falhou
     QTimer m_splitTimer;
     std::atomic<bool> m_cancelRecovery{false}; // saída do app interrompe a recuperação de buffers
 };
