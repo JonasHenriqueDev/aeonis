@@ -134,11 +134,19 @@ FocusScope {
     Timer { id: idleTimer; interval: 2500; onTriggered: p.idle = true }
     Component.onCompleted: {
         forceActiveFocus()
-        if (media)
+        if (media) {
+            mediaId = media.id
             player.source = media.url
+        }
     }
 
+    property string mediaId: ""
     onMediaChanged: {
+        // A biblioteca recarregou (★, clipe novo): é o mesmo vídeo, não reinicia a reprodução.
+        const id = media ? media.id : ""
+        if (id !== "" && id === mediaId)
+            return
+        mediaId = id
         trim = null
         picking = false
         picked = ({})
@@ -236,6 +244,9 @@ FocusScope {
             if (p.media && win.deletingPath === p.media.path) {
                 player.stop()
                 player.source = ""
+            } else if (win.deletingPath === "") {
+                // Não deu para excluir: o vídeo volta.
+                Qt.callLater(() => { if (p.media && player.source.toString() === "") player.source = p.media.url })
             }
         }
     }

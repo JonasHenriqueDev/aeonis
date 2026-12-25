@@ -115,6 +115,7 @@ private:
     UpdateSplash *m_splash = nullptr;
     bool m_windowBeforeUpdate = false; // reabre a janela se a atualização falhar
     std::optional<GameDef> m_activeGame;
+    int m_gameSeq = 0; // muda quando um jogo abre ou fecha: respostas atrasadas da fila não mexem no jogo seguinte
     QString m_lastClipSession; // sessão do último clipe salvo (abre a partida ao terminar)
     QString m_lastMatchSession; // última partida gravada pelo início/fim da fonte de eventos (Deadlock)
     QString m_gameExe;

@@ -560,6 +560,8 @@ RemuxResult concat(const QStringList &segments, const QString &output, bool fast
         }
         std::unique_ptr<AVPacket, PacketDeleter> pkt(av_packet_alloc());
         int64_t baseUs = AV_NOPTS_VALUE;
+        int64_t lastVideoUs = 0; // relativo ao início do arquivo
+        constexpr int64_t JumpUs = 30 * int64_t(AV_TIME_BASE);
         bool failed = false;
         for (int i = 0; i < segments.size() && !failed; ++i) {
             if (cancel && cancel->load()) {
@@ -589,6 +591,14 @@ RemuxResult concat(const QStringList &segments, const QString &output, bool fast
                         continue;
                     }
                     baseUs = dtsUs;
+                }
+                if (slot == 0) {
+                    // Salto no relógio (o PC dormiu, segmentos perdidos, volta do MPEG-TS): emenda logo depois do
+                    // último quadro. Sem isso, tudo dali em diante seria descartado como timestamp corrompido.
+                    const int64_t rel = dtsUs - baseUs;
+                    if (std::abs(rel - lastVideoUs) > JumpUs)
+                        baseUs = dtsUs - lastVideoUs - AV_TIME_BASE / 30;
+                    lastVideoUs = dtsUs - baseUs;
                 }
                 const int64_t base = av_rescale_q(baseUs, AV_TIME_BASE_Q, tb);
                 pkt->pts -= base;

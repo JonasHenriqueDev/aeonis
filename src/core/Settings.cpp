@@ -151,6 +151,22 @@ QJsonObject Settings::toJson() const
     return o;
 }
 
+namespace {
+
+/// Guarda o arquivo ruim (o próximo save() o substituiria) e devolve os padrões marcados.
+Settings unreadableDefaults()
+{
+    const QString aside = Paths::settingsFile() + QStringLiteral(".ilegivel");
+    QFile::remove(aside);
+    if (!QFile::copy(Paths::settingsFile(), aside))
+        Log::warn(QStringLiteral("Não foi possível guardar %1").arg(aside));
+    Settings s;
+    s.unreadable = true;
+    return s;
+}
+
+} // namespace
+
 Settings Settings::load()
 {
     QFile f(Paths::settingsFile());
@@ -158,7 +174,7 @@ Settings Settings::load()
         return Settings();
     if (!f.open(QIODevice::ReadOnly)) {
         Log::error(QStringLiteral("Falha ao ler configurações; usando padrões"));
-        return Settings();
+        return unreadableDefaults();
     }
     QJsonParseError err{};
     // A versão C# grava com BOM às vezes; o QJsonDocument não aceita BOM.
@@ -168,7 +184,8 @@ Settings Settings::load()
     const QJsonDocument doc = QJsonDocument::fromJson(data, &err);
     if (!doc.isObject()) {
         Log::error(QStringLiteral("Falha ao ler configurações (%1); usando padrões").arg(err.errorString()));
-        return Settings();
+        f.close();
+        return unreadableDefaults();
     }
     return fromJson(doc.object());
 }

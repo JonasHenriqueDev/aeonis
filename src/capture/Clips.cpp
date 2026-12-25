@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QTimeZone>
@@ -187,12 +188,21 @@ QList<QFileInfo> videos(const QString &outputDir)
 {
     QList<QFileInfo> files;
     QDirIterator it(outputDir, {QStringLiteral("*.mp4")}, QDir::Files, QDirIterator::Subdirectories);
+    // A pasta escolhida pode ter vídeos pessoais: eles não contam no limite nem podem ser apagados por ele.
     while (it.hasNext())
-        files.append(it.nextFileInfo());
+        if (const QFileInfo f = it.nextFileInfo(); isOurs(f.fileName()))
+            files.append(f);
     return files;
 }
 
 } // namespace
+
+bool isOurs(const QString &fileName)
+{
+    static const QRegularExpression re(QStringLiteral(R"(^.+_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_.+\.mp4(\.part)?$)"),
+                                       QRegularExpression::CaseInsensitiveOption);
+    return re.match(fileName).hasMatch();
+}
 
 QString sanitize(const QString &s)
 {
@@ -308,7 +318,7 @@ qint64 removePartials(const QString &outputDir)
     QDirIterator it(outputDir, {QStringLiteral("*.mp4.part")}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo f = it.nextFileInfo();
-        if (QFile::remove(f.absoluteFilePath())) {
+        if (isOurs(f.fileName()) && QFile::remove(f.absoluteFilePath())) {
             freed += f.size();
             Log::info(QStringLiteral("Removido vídeo incompleto: %1").arg(QDir::toNativeSeparators(f.absoluteFilePath())));
         }

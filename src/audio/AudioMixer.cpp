@@ -72,6 +72,9 @@ void AudioMixer::start(std::vector<AudioCapture *> sources, qint64 clockStart, O
     m_out = std::move(out);
     m_pending.clear();
     m_samples = 0;
+    // O que as fontes captaram antes do início do vídeo deixaria o áudio atrasado o tempo todo.
+    for (AudioCapture *src : m_sources)
+        src->discard(src->available());
     m_running = true;
     m_thread = std::thread(&AudioMixer::run, this);
 }
@@ -100,6 +103,7 @@ void AudioMixer::run()
     const size_t maxBacklog = size_t(Rate * 0.30);
     const size_t keepBacklog = size_t(Rate * 0.06);
     const int64_t farBehind = int64_t(Rate * 0.12);
+    const int64_t clockJump = int64_t(Rate) * 5;
 
     const size_t n = m_sources.size();
     std::vector<int64_t> written(n, 0);            // quadros já alinhados por fonte
@@ -111,6 +115,17 @@ void AudioMixer::run()
         Sleep(10);
         const qint64 now = qpcNow();
         const int64_t target = (now - m_clockStart) * Rate / freq;
+        // O PC dormiu (ou parou por segundos): segue do instante atual em vez de gerar horas de silêncio.
+        if (n > 0 && target - *std::min_element(written.begin(), written.end()) > clockJump) {
+            for (size_t i = 0; i < n; ++i) {
+                m_sources[i]->discard(m_sources[i]->available());
+                aligned[i].clear();
+                written[i] = target;
+            }
+            m_pending.clear();
+            m_samples = std::max(m_samples, target);
+            continue;
+        }
         for (size_t i = 0; i < n; ++i) {
             AudioCapture *src = m_sources[i];
             int64_t due = target - written[i];

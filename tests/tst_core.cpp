@@ -723,20 +723,22 @@ private slots:
             f.close();
             return path;
         };
-        const QString oldest = make("a.mp4", 3, 300), saved = make("b.mp4", 3, 200), mid = make("c.mp4", 3, 100), newest = make("d.mp4", 3, 0);
+        const QString oldest = make("Jogo_2026-01-31_22-15-00_a.mp4", 3, 300), saved = make("Jogo_2026-01-31_22-15-00_b.mp4", 3, 200), mid = make("Jogo_2026-01-31_22-15-00_c.mp4", 3, 100), newest = make("Jogo_2026-01-31_22-15-00_d.mp4", 3, 0);
+        const QString personal = make("ferias.mp4", 3, 9000); // não é do Aeonis: não conta nem é apagado
         Clips::setSaved({saved}, true);
         // Limite de 4 MB: os não salvos (9 MB) precisam cair para 4 MB, mas o mais novo fica.
         const int removed = Clips::enforceQuota(out.path(), 4.0 / 1024);
         QCOMPARE(removed, 2);
         QVERIFY(!QFile::exists(oldest));
         QVERIFY(!QFile::exists(mid));
+        QVERIFY(QFile::exists(personal));
         QVERIFY(QFile::exists(saved));
         QVERIFY(QFile::exists(newest));
         QCOMPARE(Clips::unsavedBytes(out.path()), qint64(3 * 1024 * 1024));
         // A lista de salvos também fica na pasta de vídeos (relativa a ela).
         QFile copy(out.path() + "/.aeonis-saved.json");
         QVERIFY(copy.open(QIODevice::ReadOnly));
-        QCOMPARE(copy.readAll(), QByteArray(R"(["g/b.mp4"])"));
+        QCOMPARE(copy.readAll(), QByteArray(R"(["g/jogo_2026-01-31_22-15-00_b.mp4"])"));
         copy.close();
 
         auto copyText = [&] {
@@ -746,14 +748,14 @@ private slots:
         // Outra pasta de dados (ou saved.json perdido): adota o ★ da cópia da pasta de vídeos e não o apaga.
         QVERIFY(QFile::remove(Paths::savedFile()));
         Clips::reloadSaved();
-        const QString older = make("e.mp4", 3, 1000);
+        const QString older = make("Jogo_2026-01-31_22-15-00_e.mp4", 3, 1000);
         QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024), 1); // só o "e", o mais antigo não salvo
         QVERIFY(!QFile::exists(older));
         QVERIFY(QFile::exists(saved));
         QVERIFY(QFile::exists(newest));
         QVERIFY(Clips::isSaved(saved));
         QVERIFY(QFile::exists(Paths::savedFile()));
-        QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4"])"));
+        QCOMPARE(copyText(), QByteArray(R"(["g/jogo_2026-01-31_22-15-00_b.mp4"])"));
 
         // saved.json ilegível: o limite fica suspenso; marcar outro ★ guarda o arquivo ruim e recupera os
         // ★ da cópia da pasta (nada se perde).
@@ -763,22 +765,22 @@ private slots:
             bad.write("{lixo");
         }
         Clips::reloadSaved();
-        const QString keptOld = make("f.mp4", 3, 2000);
+        const QString keptOld = make("Jogo_2026-01-31_22-15-00_f.mp4", 3, 2000);
         QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024), 0);
         QVERIFY(QFile::exists(keptOld));
         Clips::setSaved({newest}, true);
         QVERIFY(QFile::exists(Paths::savedFile() + ".ilegivel"));
         QCOMPARE(Clips::enforceQuota(out.path(), 4.0 / 1024), 0); // f (3 MB) cabe no limite
         QVERIFY(Clips::isSaved(saved));
-        QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4","g/d.mp4"])"));
+        QCOMPARE(copyText(), QByteArray(R"(["g/jogo_2026-01-31_22-15-00_b.mp4","g/jogo_2026-01-31_22-15-00_d.mp4"])"));
 
         // Desmarcar tira da cópia na hora (senão voltaria a ser adotado).
         Clips::setSaved({newest}, false);
-        QCOMPARE(copyText(), QByteArray(R"(["g/b.mp4"])"));
+        QCOMPARE(copyText(), QByteArray(R"(["g/jogo_2026-01-31_22-15-00_b.mp4"])"));
         QVERIFY(QFile::remove(keptOld));
 
         // Vídeo de um remux interrompido: some na limpeza, os completos ficam.
-        const QString partial = out.path() + "/g/e.mp4.part";
+        const QString partial = out.path() + "/g/Jogo_2026-01-31_22-15-00_e.mp4.part";
         QFile pf(partial);
         QVERIFY(pf.open(QIODevice::WriteOnly));
         pf.write(QByteArray(1000, 'x'));
@@ -819,9 +821,14 @@ private slots:
         SegmentWriter writer;
         QString err;
         QVERIFY2(writer.open(dir.path(), 0, v, a, &err), qPrintable(err));
+        // A mesma gravação com o relógio saltando 5 min no 4º segundo (o PC dormiu no meio).
+        QTemporaryDir gapDir;
+        SegmentWriter gapWriter;
+        QVERIFY2(gapWriter.open(gapDir.path(), 0, v, a, &err), qPrintable(err));
         AVPacket *pkt = av_packet_alloc();
-        auto drainV = [&] { while (avcodec_receive_packet(v, pkt) == 0) { writer.writeVideo(pkt); av_packet_unref(pkt); } };
-        auto drainA = [&] { while (avcodec_receive_packet(a, pkt) == 0) { writer.writeAudio(pkt); av_packet_unref(pkt); } };
+        auto shift = [&](int64_t from, int64_t by) { if (pkt->pts >= from) { pkt->pts += by; pkt->dts += by; } };
+        auto drainV = [&] { while (avcodec_receive_packet(v, pkt) == 0) { writer.writeVideo(pkt); shift(120, 30 * 300); gapWriter.writeVideo(pkt); av_packet_unref(pkt); } };
+        auto drainA = [&] { while (avcodec_receive_packet(a, pkt) == 0) { writer.writeAudio(pkt); shift(4 * 48000, 48000 * 300); gapWriter.writeAudio(pkt); av_packet_unref(pkt); } };
         AVFrame *f = av_frame_alloc();
         f->format = v->pix_fmt;
         f->width = v->width;
@@ -861,6 +868,15 @@ private slots:
         avcodec_send_frame(a, nullptr);
         drainA();
         writer.close();
+        gapWriter.close();
+        {
+            QStringList gapSegs;
+            for (int i = 0; i < 3; ++i)
+                gapSegs << gapDir.path() + QStringLiteral("/seg_%1.ts").arg(i, 6, 10, QLatin1Char('0'));
+            const Media::RemuxResult gap = Media::concat(gapSegs, gapDir.path() + QStringLiteral("/salto.mp4"));
+            QVERIFY2(gap.ok, qPrintable(gap.error));
+            QVERIFY2(gap.duration > 5.7 && gap.duration < 6.5, qPrintable(QString::number(gap.duration)));
+        }
         QCOMPARE(writer.currentIndex(), 2); // 3 segmentos: 0, 1, 2
 
         QStringList segs;

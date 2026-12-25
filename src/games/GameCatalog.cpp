@@ -96,8 +96,15 @@ QString displayName(const QString &exePath)
 
 QList<GameDef> all(const QString &customGames)
 {
+    const QList<GameDef> known = builtIn();
     QList<GameDef> list = parseCustom(customGames);
-    list.append(builtIn());
+    // O personalizado vale antes do embutido: com o mesmo executável, mantém a fonte de eventos dele.
+    for (GameDef &custom : list)
+        for (const GameDef &g : known)
+            for (const QString &exe : g.processes)
+                if (custom.provider.isEmpty() && custom.processes.contains(exe, Qt::CaseInsensitive))
+                    custom.provider = g.provider;
+    list.append(known);
     return list;
 }
 

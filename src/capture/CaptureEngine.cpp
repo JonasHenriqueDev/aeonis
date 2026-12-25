@@ -247,7 +247,14 @@ void CaptureEngine::videoLoop()
             nextKey = (pts / keyInterval + 1) * keyInterval;
         if (m_encoder->encode(m_dup->compose(drawMouse), pts, key, out)) {
             failures = 0;
-            continue;
+            // 3 s sem conseguir gravar nada (disco cheio, unidade removida): avisa em vez de fingir que grava.
+            if (writer->failures() < fps * 3)
+                continue;
+            m_videoRunning = false;
+            const QString message = QStringLiteral("A captura parou: não foi possível gravar em disco. Confira o espaço livre.");
+            Log::error(message);
+            QMetaObject::invokeMethod(this, [this, message] { emit failed(message); }, Qt::QueuedConnection);
+            break;
         }
         if (++failures < 3)
             continue;
@@ -277,6 +284,17 @@ bool CaptureEngine::reopenEncoder(QString *error)
     const int next = m_writer->currentIndex() + 1;
     m_writer->close();
     m_encoder.reset();
+    // Driver reiniciado: o dispositivo D3D11 antigo não volta, precisa de outro (a GPU leva alguns segundos).
+    if (m_dup->device()->GetDeviceRemovedReason() != S_OK) {
+        bool ok = false;
+        for (int i = 0; i < 10 && !ok && m_videoRunning; ++i) {
+            Sleep(1000);
+            m_dup = std::make_unique<DesktopDuplication>();
+            ok = m_dup->open(m_monitor, error);
+        }
+        if (!ok)
+            return false;
+    }
     const QSize size = m_dup->size();
     m_encoder = VideoEncoder::open(m_settings.encoder, m_dup->device(), m_dup->adapterLuid(), size.width(),
                                    size.height(), m_settings.fps, m_settings.bitrateMbps, error);

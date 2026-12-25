@@ -5,6 +5,7 @@
 
 #include <QString>
 
+#include <atomic>
 #include <mutex>
 
 struct AVCodecContext;
@@ -33,6 +34,8 @@ public:
     /// Índice do segmento sendo escrito agora (-1 antes do primeiro).
     int currentIndex() const;
     qint64 bytesWritten() const;
+    /// Quadros de vídeo seguidos que não foram para o disco.
+    int failures() const { return m_failures.load(); }
 
 private:
     bool startSegment(QString *error);
@@ -47,6 +50,7 @@ private:
     AVFormatContext *m_fmt = nullptr;
     int64_t m_segmentStart = 0; // pts de vídeo (time_base do encoder) do início do segmento
     bool m_started = false;
+    std::atomic<int> m_failures{0}; // falhas de escrita seguidas
     qint64 m_bytes = 0;
 };
 

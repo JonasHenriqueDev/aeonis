@@ -51,6 +51,8 @@ struct Settings {
     QString gameFilter = QStringLiteral("Todos");
     QStringList gameList;
 
+    /// settings.json existia mas não deu para ler: valem os padrões e o limite de armazenamento fica suspenso.
+    bool unreadable = false;
     QJsonObject extra; // chaves que esta versão não conhece
 
     Settings();

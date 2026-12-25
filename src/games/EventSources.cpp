@@ -139,7 +139,10 @@ void LeagueEvents::handleAll(const QByteArray &body)
 
 void LeagueEvents::publish()
 {
-    if (m_info != m_published && m_info.contains(QLatin1String("champion"))) {
+    // O relógio muda a cada consulta: sozinho, só vale uma linha nova no histórico por minuto.
+    QJsonObject current = m_info, before = m_published;
+    const double advanced = current.take(QStringLiteral("gameTime")).toDouble() - before.take(QStringLiteral("gameTime")).toDouble();
+    if ((current != before || std::abs(advanced) >= 60) && m_info.contains(QLatin1String("champion"))) {
         m_published = m_info;
         emit matchInfo(m_info);
     }

@@ -22,6 +22,8 @@ int enforceQuota(const QString &outputDir, double maxGb);
 /// Esquece a lista carregada: a próxima consulta relê o saved.json (testes).
 void reloadSaved();
 /// Tamanho dos vídeos não salvos (o que conta para o limite).
+/// Nome no padrão do Aeonis ("jogo_2026-01-31_22-15-00_rótulo"). Só esses vídeos entram no limite.
+bool isOurs(const QString &fileName);
 qint64 unsavedBytes(const QString &outputDir);
 /// Apaga os "*.mp4.part" deixados por um remux interrompido (app fechado à força, queda de energia).
 /// Chame só quando nenhum remux estiver rodando. Devolve quantos bytes liberou.

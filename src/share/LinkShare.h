@@ -83,6 +83,7 @@ private:
     QNetworkAccessManager m_net;
     QPointer<QNetworkReply> m_reply;
     QString m_path;      // vídeo original
+    QPointer<QIODevice> m_body; // arquivo aberto pelo envio em andamento
     QString m_temp;      // arquivo comprimido (apagado no fim e ao fechar)
     bool m_compressing = false;
     quint64 m_job = 0;   // muda a cada envio e cancelamento: descarta compressões antigas

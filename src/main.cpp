@@ -129,7 +129,10 @@ int main(int argc, char *argv[])
 
     // Uma instância por usuário: abrir de novo (atalho, menu Iniciar) só mostra a janela.
     const QString instanceName = QStringLiteral("Aeonis-%1").arg(qEnvironmentVariable("USERNAME"));
-    {
+    // O mutex decide quem é a primeira: o servidor local só começa a escutar depois de o App ser montado.
+    // Mesmo nome da versão C#: o instalador (AppMutex) sabe que o Aeonis está aberto.
+    HANDLE mutex = nullptr;
+    for (int attempt = 0; !mutex; ++attempt) {
         QLocalSocket other;
         other.connectToServer(instanceName);
         if (other.waitForConnected(500)) {
@@ -139,9 +142,18 @@ int main(int argc, char *argv[])
             other.disconnectFromServer();
             return 0;
         }
+        mutex = CreateMutexW(nullptr, FALSE, L"Aeonis.SingleInstance");
+        if (!mutex || GetLastError() != ERROR_ALREADY_EXISTS)
+            break;
+        // A outra ainda está abrindo (ou terminando de fechar): espera ela responder ou sair.
+        CloseHandle(mutex);
+        mutex = nullptr;
+        if (attempt >= 30) {
+            Log::warn(QStringLiteral("Outra instância do Aeonis está aberta e não responde; saindo."));
+            return 0;
+        }
+        Sleep(500);
     }
-    // Mesmo nome da versão C#: o instalador (AppMutex) sabe que o Aeonis está aberto.
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Aeonis.SingleInstance");
 
     Log::info(QStringLiteral("Aeonis %1 iniciado.").arg(QStringLiteral(AEONIS_VERSION)));
     App aeonisApp(rawArgs.contains(QStringLiteral("--minimized")));

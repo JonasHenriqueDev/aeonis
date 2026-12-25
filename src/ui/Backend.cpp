@@ -210,6 +210,8 @@ void Backend::deleteClips(const QStringList &paths)
         Clips::setSaved(removed, false);
     emit toast(n == 1 ? QStringLiteral("Vídeo movido para a lixeira.") : QStringLiteral("%1 vídeos movidos para a lixeira.").arg(n),
                n > 0 ? QStringLiteral("info") : QStringLiteral("error"));
+    if (removed.isEmpty())
+        emit libraryChanged(); // nada mudou no disco, mas o player precisa voltar
     refresh();
 }
 
@@ -230,8 +232,11 @@ void Backend::setSaved(const QStringList &paths, bool saved)
 void Backend::trim(const QString &path, double start, double end, bool compress)
 {
     const QString source = safeVideo(path);
-    if (source.isEmpty())
+    if (source.isEmpty()) {
+        emit toast(QStringLiteral("O vídeo não está mais na pasta."), QStringLiteral("error"));
+        emit trimDone(false, {});
         return;
+    }
     if (end - start < 0.5) {
         emit toast(QStringLiteral("O corte precisa ter pelo menos meio segundo."), QStringLiteral("error"));
         emit trimDone(false, {});

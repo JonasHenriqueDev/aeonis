@@ -33,6 +33,7 @@ bool SegmentWriter::open(const QString &dir, int firstIndex, AVCodecContext *vid
     m_audio = audio;
     m_started = false;
     m_bytes = 0;
+    m_failures = 0;
     // O primeiro arquivo só abre com o primeiro keyframe; valida já que o muxer aceita os parâmetros.
     AVFormatContext *probe = nullptr;
     if (avformat_alloc_output_context2(&probe, nullptr, "mpegts", nullptr) < 0 || !probe) {
@@ -91,8 +92,11 @@ void SegmentWriter::writeVideo(AVPacket *pkt)
     if (!m_video)
         return;
     const bool key = pkt->flags & AV_PKT_FLAG_KEY;
-    if (!m_started && !key)
-        return; // cada segmento começa num keyframe
+    if (!m_started && !key) { // cada segmento começa num keyframe
+        if (m_failures > 0)
+            ++m_failures;
+        return;
+    }
     const AVRational tb = m_video->time_base;
     const int64_t segmentLength = av_rescale_q(SegmentSeconds, AVRational{1, 1}, tb);
     // Troca de arquivo no keyframe que vem depois de ~2 s (meio quadro de folga).
@@ -102,22 +106,28 @@ void SegmentWriter::writeVideo(AVPacket *pkt)
         finishSegment();
         QString err;
         if (!startSegment(&err)) {
-            Log::error(QStringLiteral("Segmento: %1").arg(err));
+            if (++m_failures == 1)
+                Log::error(QStringLiteral("Segmento: %1").arg(err));
             return;
         }
         m_started = true;
         m_segmentStart = pkt->pts;
     }
-    if (!m_fmt)
+    if (!m_fmt) {
+        ++m_failures;
         return;
+    }
     AVPacket *copy = av_packet_clone(pkt);
     copy->stream_index = 0;
     av_packet_rescale_ts(copy, tb, m_fmt->streams[0]->time_base);
     const int ret = av_write_frame(m_fmt, copy);
     av_packet_free(&copy);
-    if (ret < 0)
-        Log::warn(QStringLiteral("Segmento %1: vídeo: %2").arg(m_index).arg(avError(ret)));
     avio_flush(m_fmt->pb); // clipes leem o segmento em andamento
+    const int error = ret < 0 ? ret : m_fmt->pb->error; // disco cheio só aparece ao descarregar o buffer
+    if (error >= 0)
+        m_failures = 0;
+    else if (++m_failures == 1) // uma linha por sequência de falhas, não uma por quadro
+        Log::warn(QStringLiteral("Segmento %1: vídeo: %2").arg(m_index).arg(avError(error)));
 }
 
 void SegmentWriter::writeAudio(AVPacket *pkt)

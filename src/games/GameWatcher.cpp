@@ -156,8 +156,10 @@ void GameWatcher::tick()
     bool ignoredAlive = false;
     for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
         if (m_ignoredPid && pe.th32ProcessID == m_ignoredPid) {
-            ignoredAlive = true;
-            continue;
+            if (!mainWindowOf(m_ignoredPid)) {
+                ignoredAlive = true;
+                continue;
+            } // a janela voltou no mesmo processo: vale como jogo aberto de novo
         }
         const QString name = baseName(pe.szExeFile);
         const auto it = map.constFind(name.toLower());

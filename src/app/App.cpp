@@ -190,6 +190,11 @@ App::App(bool minimized, QObject *parent) : QObject(parent), m_settings(Settings
     connect(&m_splitTimer, &QTimer::timeout, this, &App::splitLongRecording);
     m_splitTimer.start();
 
+    if (m_settings.unreadable)
+        notify(QStringLiteral("Configurações ilegíveis"),
+               QStringLiteral("O Aeonis abriu com os padrões e não vai apagar vídeos pelo limite até você salvar as configurações de novo."),
+               QSystemTrayIcon::Critical);
+
     m_watcher->start();
     updateUi();
     // Aberto pelo usuário (atalho/menu Iniciar): mostra a janela. Com o Windows (--minimized): só a bandeja.
@@ -286,10 +291,13 @@ void App::onGameStarted(const GameDef &game, HMONITOR monitor, const QString &ex
     m_activeGame = game;
     m_gameExe = exe;
     m_lastMatchSession.clear();
-    auto start = [this, game, monitor, exe] {
+    const int seq = ++m_gameSeq;
+    auto start = [this, game, monitor, exe, seq] {
+        if (seq != m_gameSeq)
+            return; // fechou enquanto a captura anterior terminava
         const HMONITOR target = m_settings.monitorIndex >= 0 ? Monitors::byIndex(m_settings.monitorIndex) : monitor;
-        startEngine(game.name, target, exe, [this, game, exe](bool ok) {
-            if (!ok)
+        startEngine(game.name, target, exe, [this, game, exe, seq](bool ok) {
+            if (!ok || seq != m_gameSeq)
                 return;
             if (!m_events) {
                 auto options = [this] { return EventOptions{m_settings.clipDeaths, m_settings.clipAssists}; };
@@ -376,7 +384,10 @@ void App::onGameStopped(const GameDef &)
         m_events = nullptr;
     }
     m_highlighter->flush(); // entra na fila antes do encerramento
-    stopEngineAndReport([this](bool savedRecording, const QString &session) {
+    const int seq = ++m_gameSeq;
+    stopEngineAndReport([this, seq](bool savedRecording, const QString &session) {
+        if (seq != m_gameSeq)
+            return; // outro jogo já abriu: o estado agora é dele
         m_activeGame.reset();
         // Abre a partida para análise (se algo dela foi salvo); no Deadlock, a última partida gravada.
         const QString open = !session.isEmpty() && (savedRecording || m_lastClipSession == session) ? session : m_lastMatchSession;
@@ -654,7 +665,7 @@ void App::enforceQuota()
 {
     const QString dir = m_settings.outputDir;
     const double gb = m_settings.maxStorageGb;
-    if (gb <= 0)
+    if (gb <= 0 || m_settings.unreadable) // os 50 GB padrão podem ser bem menos que o limite escolhido
         return;
     runAsync(this, [dir, gb] { return Clips::enforceQuota(dir, gb); }, [this](int removed) {
         if (removed > 0)
@@ -712,6 +723,7 @@ void App::registerHotkeys()
 void App::applySettings(const Settings &updated)
 {
     m_settings = updated;
+    m_settings.unreadable = false; // o usuário conferiu e salvou
     if (!m_settings.save())
         notify(QStringLiteral("Erro ao salvar configurações"), Paths::settingsFile(), QSystemTrayIcon::Critical);
     Settings::applyStartup(m_settings.startWithWindows);

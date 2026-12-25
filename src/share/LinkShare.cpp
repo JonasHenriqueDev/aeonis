@@ -238,6 +238,7 @@ void LinkShare::upload(const QString &file)
     filePart.setHeader(QNetworkRequest::ContentTypeHeader, ext == QLatin1String("mp4") ? "video/mp4" : "application/octet-stream");
     filePart.setBodyDevice(body);
     body->setParent(form);
+    m_body = body;
     form->append(filePart);
 
     QNetworkRequest req{QUrl(QString::fromLatin1(ApiUrl))};
@@ -319,6 +320,8 @@ void LinkShare::finish(bool ok, const QString &url, const QString &message)
     const QString path = m_path;
     const bool compressed = !m_temp.isEmpty();
     if (compressed) {
+        if (m_body)
+            m_body->close(); // aberto, o Windows não deixa apagar
         QFile::remove(m_temp);
         m_temp.clear();
     }
