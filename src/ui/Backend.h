@@ -99,6 +99,7 @@ private:
     App *m_app;
     QVariantMap m_library;
     bool m_active = false;
+    bool m_thumbsPruned = false;
     bool m_loading = false;
     QVariantMap m_deadlock;
     QHash<QString, Media::SourceInfo> m_sourceInfo; // trimEstimate: lido uma vez por vídeo

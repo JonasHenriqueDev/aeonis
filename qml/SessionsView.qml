@@ -234,6 +234,14 @@ Item {
             Layout.fillHeight: true
             embedded: true
             media: sv.media
+            // Começou a ver: um clipe ou partida nova não troca o que está tocando.
+            onStartedChanged: if (started && sv.session && sv.media) {
+                const s = sv.session, v = sv.media
+                win.selGame = s.game
+                win.selDay = F.dayKey(s.start)
+                win.selSession = s.id
+                win.selVideo = v.id
+            }
             title: sv.session ? sv.sessionName(sv.index) + (sv.info.champion ? " · " + sv.info.champion + " · " + F.kda(sv.info) : "") : ""
             subtitle: sv.session ? [F.modeText(sv.info), F.resultText(sv.info),
                                     F.dayLabel(sv.session.start) + ", " + F.time(sv.session.start) + " – " + F.time(sv.session.end),

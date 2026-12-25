@@ -90,15 +90,14 @@ std::pair<int, int> Highlighter::saveSpans(const QString &source, const QList<st
 {
     const QList<Span> list = spans(events, pre, post, Media::duration(source));
     const QFileInfo fi(source);
-    int saved = 0, n = 1;
+    int saved = 0;
     for (const Span &span : list) {
         if (span.end - span.start < 0.5)
             continue;
-        QString output;
-        do {
-            output = QDir::toNativeSeparators(fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName()
-                                              + QStringLiteral("_destaque%1.mp4").arg(n++));
-        } while (QFileInfo::exists(output));
+        const Media::OutputName name([&fi](int i) {
+            return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral("_destaque%1.mp4").arg(i);
+        });
+        const QString output = name.path();
         const Media::RemuxResult r = Media::trim(source, output, span.start, span.end, compress);
         if (!r.ok) {
             Log::error(QStringLiteral("Falha ao criar clipe de %1: %2").arg(source, r.error));

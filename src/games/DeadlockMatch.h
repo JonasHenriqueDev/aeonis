@@ -116,7 +116,7 @@ private:
     QString m_base;
     QDateTime m_nextSteam; // antes disso, nenhuma partida consulta a Steam
     QNetworkAccessManager *m_net;
-    QSet<qint64> m_seen; // partidas já pedidas
+    QSet<QString> m_seen; // partidas já pedidas, por sessão (uma partida pode ter mais de uma gravação)
     QList<Job> m_pending; // na fila ou aguardando a API
 };
 

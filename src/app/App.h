@@ -7,6 +7,7 @@
 
 #include "capture/CaptureEngine.h"
 #include "core/Settings.h"
+#include "games/EventSources.h"
 #include "games/GameCatalog.h"
 
 #include <QDateTime>
@@ -103,6 +104,7 @@ private:
     CaptureEngine m_engine;
     QThreadPool m_ops; // 1 thread: operações da captura em ordem
     Highlighter *m_highlighter = nullptr;
+    std::shared_ptr<DeadlockEvents::Interrupted> m_deadlockMemory = std::make_shared<DeadlockEvents::Interrupted>();
     DeadlockMatchFetcher *m_deadlockFetch = nullptr; // eventos da partida do Deadlock, depois do fim
     GameWatcher *m_watcher = nullptr;
     std::unique_ptr<Hotkeys> m_hotkeys;

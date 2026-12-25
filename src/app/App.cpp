@@ -302,9 +302,11 @@ void App::onGameStarted(const GameDef &game, HMONITOR monitor, const QString &ex
             if (!m_events) {
                 auto options = [this] { return EventOptions{m_settings.clipDeaths, m_settings.clipAssists}; };
                 // Deadlock: o início/fim da partida decide a gravação, então vale mesmo sem destaques automáticos.
-                if (game.provider == QLatin1String("deadlock"))
-                    m_events = new DeadlockEvents(options, exe, this);
-                else if (m_settings.autoHighlights && game.provider == QLatin1String("lol"))
+                if (game.provider == QLatin1String("deadlock")) {
+                    auto *dl = new DeadlockEvents(options, exe, this);
+                    dl->setMemory(m_deadlockMemory); // o jogo caiu e reabriu: volta à mesma partida
+                    m_events = dl;
+                } else if (m_settings.autoHighlights && game.provider == QLatin1String("lol"))
                     m_events = new LeagueEvents(options, exe, this);
                 else if (m_settings.autoHighlights && game.provider == QLatin1String("cs2"))
                     m_events = new Cs2Events(options, exe, [this](const QString &t, const QString &m) { notify(t, m); }, this);

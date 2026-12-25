@@ -1,6 +1,9 @@
 #include "Media.h"
 #include "Log.h"
 
+#include <QDir>
+#include <QSet>
+#include <mutex>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -649,12 +652,26 @@ RemuxResult compressTo(const QString &source, const QString &output, double star
     // fica a anterior.
     const double target = double(limitBytes) * CompressTargetBytes / DiscordLimitBytes;
     double scale = double(limitBytes) / DiscordLimitBytes;
-    RemuxResult best = compressRange(source, output, start, end, scale, cancel);
-    if (!best.ok || compressPlan(probe(source), end - start, scale).estimatedBytes > limitBytes)
+    // O nome final só aparece com o vídeo completo, como no concat.
+    const QString partial = output + QStringLiteral(".part");
+    RemuxResult best = compressRange(source, partial, start, end, scale, cancel);
+    const auto publish = [&]() -> RemuxResult {
+        if (best.ok) {
+            QFile::remove(output);
+            if (!QFile::rename(partial, output)) {
+                best.ok = false;
+                best.error = QStringLiteral("renomear para %1").arg(output);
+            }
+        }
+        if (!best.ok)
+            QFile::remove(partial);
         return best;
-    const QString retry = output + QStringLiteral(".retry.mp4");
+    };
+    if (!best.ok || compressPlan(probe(source), end - start, scale).estimatedBytes > limitBytes)
+        return publish();
+    const QString retry = output + QStringLiteral("_2.mp4.part");
     for (int attempt = 0; attempt < 2; ++attempt) {
-        const qint64 size = QFileInfo(output).size();
+        const qint64 size = QFileInfo(partial).size();
         if (size <= limitBytes)
             break;
         Log::info(QStringLiteral("Vídeo comprimido com %1 MB: refazendo para caber em %2 MB.")
@@ -665,8 +682,8 @@ RemuxResult compressTo(const QString &source, const QString &output, double star
             QFile::remove(retry);
             break;
         }
-        QFile::remove(output);
-        if (!QFile::rename(retry, output)) {
+        QFile::remove(partial);
+        if (!QFile::rename(retry, partial)) {
             QFile::remove(retry);
             best.ok = false;
             best.error = QStringLiteral("não foi possível substituir o arquivo comprimido");
@@ -674,7 +691,7 @@ RemuxResult compressTo(const QString &source, const QString &output, double star
         }
         best = r;
     }
-    return best;
+    return publish();
 }
 
 RemuxResult trim(const QString &source, const QString &output, double start, double end, bool compress)
@@ -696,12 +713,13 @@ RemuxResult trim(const QString &source, const QString &output, double start, dou
     const int64_t originUs = in->start_time != AV_NOPTS_VALUE ? in->start_time : 0;
     av_seek_frame(in.get(), -1, originUs + startUs, AVSEEK_FLAG_BACKWARD);
 
+    const QString partial = output + QStringLiteral(".part"); // como no concat: nunca um .mp4 pela metade
     bool ok = false;
     {
         Mp4Writer writer;
-        if (!writer.open(output, in.get(), v, a, &r.error)) {
+        if (!writer.open(partial, in.get(), v, a, &r.error)) {
             in.reset();
-            QFile::remove(output);
+            QFile::remove(partial);
             return r;
         }
         std::unique_ptr<AVPacket, PacketDeleter> pkt(av_packet_alloc());
@@ -750,13 +768,41 @@ RemuxResult trim(const QString &source, const QString &output, double start, dou
         if (baseUs != AV_NOPTS_VALUE)
             r.startOffset = baseUs / double(AV_TIME_BASE);
     }
-    if (!ok) {
+    if (ok) {
         QFile::remove(output);
+        ok = QFile::rename(partial, output);
+        if (!ok)
+            r.error = QStringLiteral("renomear para %1").arg(output);
+    }
+    if (!ok) {
+        QFile::remove(partial);
         return r;
     }
     r.ok = true;
     r.duration = duration(output);
     return r;
+}
+
+namespace {
+std::mutex outputsGate;
+QSet<QString> outputsInUse; // em minúsculas: o Windows não diferencia
+} // namespace
+
+OutputName::OutputName(const std::function<QString(int)> &name)
+{
+    std::lock_guard lock(outputsGate);
+    for (int i = 1;; ++i) {
+        m_path = QDir::toNativeSeparators(name(i));
+        if (!QFileInfo::exists(m_path) && !outputsInUse.contains(m_path.toLower()))
+            break;
+    }
+    outputsInUse.insert(m_path.toLower());
+}
+
+OutputName::~OutputName()
+{
+    std::lock_guard lock(outputsGate);
+    outputsInUse.remove(m_path.toLower());
 }
 
 } // namespace aeonis::Media

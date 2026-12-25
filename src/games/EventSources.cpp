@@ -21,6 +21,9 @@
 #include <algorithm>
 #include <cmath>
 
+#include <windows.h>
+#include <tlhelp32.h>
+
 namespace aeonis {
 
 // ---------------------------------------------------------------- League of Legends
@@ -484,6 +487,7 @@ void Cs2Events::process(const QJsonObject &root)
         m_lastMap = map;
         m_lastKills.reset();
         m_lastDeaths.reset();
+        m_lastAssists.reset();
     }
     // Só o jogador local: morto e assistindo um aliado, o "player" é outra pessoa.
     const QString provider = root.value(QLatin1String("provider")).toObject().value(QLatin1String("steamid")).toString();
@@ -496,6 +500,7 @@ void Cs2Events::process(const QJsonObject &root)
     const QJsonObject stats = statsValue.toObject();
     const int kills = stats.value(QLatin1String("kills")).toInt();
     const int deaths = stats.value(QLatin1String("deaths")).toInt();
+    const int assists = stats.value(QLatin1String("assists")).toInt();
     const int roundKills = player.value(QLatin1String("state")).toObject().value(QLatin1String("round_kills")).toInt();
     if (m_lastKills && kills > *m_lastKills) {
         emit highlight(roundKills >= 5 ? QStringLiteral("Ace")
@@ -504,10 +509,21 @@ void Cs2Events::process(const QJsonObject &root)
                        : roundKills == 2 ? QStringLiteral("Double Kill")
                                          : QStringLiteral("Abate"), 0);
     }
-    if (m_options().deaths && m_lastDeaths && deaths > *m_lastDeaths)
-        emit highlight(QStringLiteral("Morte"), 0);
+    // Com a opção ligada vira clipe; sem ela, só marca a linha do tempo (como no LoL).
+    const EventOptions opts = m_options();
+    const auto report = [this](bool clip, const QString &label) {
+        if (clip)
+            emit highlight(label, 0);
+        else
+            emit marker(label, 0);
+    };
+    if (m_lastDeaths && deaths > *m_lastDeaths)
+        report(opts.deaths, QStringLiteral("Morte"));
+    if (m_lastAssists && assists > *m_lastAssists)
+        report(opts.assists, QStringLiteral("Assistência"));
     m_lastKills = kills;
     m_lastDeaths = deaths;
+    m_lastAssists = assists;
 }
 
 // ---------------------------------------------------------------- Deadlock
@@ -527,6 +543,31 @@ QDateTime deadlockLineTime(const QString &line, const QDateTime &now)
     if (at > now.addDays(1)) // virada do ano
         at = at.addYears(-1);
     return at;
+}
+
+// Quando o jogo aberto agora começou (inválido se não der para saber).
+QDateTime processStart(const QString &exePath)
+{
+    const QString exe = QFileInfo(exePath).fileName();
+    HANDLE snap = exe.isEmpty() ? INVALID_HANDLE_VALUE : CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return {};
+    QDateTime started;
+    PROCESSENTRY32W pe{sizeof(pe)};
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !started.isValid(); ok = Process32NextW(snap, &pe)) {
+        if (exe.compare(QString::fromWCharArray(pe.szExeFile), Qt::CaseInsensitive) != 0)
+            continue;
+        if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID)) {
+            FILETIME created{}, exited{}, kernel{}, user{};
+            if (GetProcessTimes(h, &created, &exited, &kernel, &user)) {
+                const qint64 ft = (qint64(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+                started = QDateTime::fromMSecsSinceEpoch(ft / 10'000 - 11'644'473'600'000LL); // 1601 -> 1970
+            }
+            CloseHandle(h);
+        }
+    }
+    CloseHandle(snap);
+    return started;
 }
 
 bool deadlockStartState(const QString &s)
@@ -557,11 +598,13 @@ void DeadlockEvents::start()
     const QFileInfo fi(m_path);
     if (fi.exists()) {
         m_offset = fi.size();
-        // Log recente (o Aeonis abriu com o jogo já aberto): o final dele diz onde o jogador está.
-        if (fi.lastModified() >= m_watchStart.addSecs(-60)) {
+        // Log desta execução do jogo (o Aeonis abriu depois dele): o final diz onde o jogador está. O jogo passa
+        // minutos sem escrever, então vale a hora em que ele abriu, e não só se o log é recente.
+        const QDateTime opened = processStart(QDir::cleanPath(QFileInfo(m_path).absolutePath() + QStringLiteral("/../bin/win64/deadlock.exe")));
+        if (fi.lastModified() >= m_watchStart.addSecs(-60) || (opened.isValid() && fi.lastModified() >= opened)) {
             QFile f(m_path);
             if (f.open(QIODevice::ReadOnly)) {
-                constexpr qint64 Tail = 1 << 20;
+                constexpr qint64 Tail = 8 << 20;
                 f.seek(std::max<qint64>(0, m_offset - Tail));
                 const QByteArray tail = f.read(Tail);
                 const int last = tail.lastIndexOf('\n');
@@ -594,6 +637,7 @@ void DeadlockEvents::poll()
         if (fi.size() < m_offset) { // log recriado/limpo (jogo reaberto)
             m_offset = 0;
             m_pending.clear();
+            m_accountId = 0; // pode ter entrado com outra conta: o log novo diz qual
         }
         if (fi.size() > m_offset) {
             QFile f(m_path);
@@ -626,8 +670,18 @@ void DeadlockEvents::poll()
 void DeadlockEvents::replay(const QStringList &lines)
 {
     m_quiet = true;
-    for (const QString &line : lines)
-        processLine(line.trimmed());
+    static constexpr QLatin1String Useful[] = {QLatin1String("Lobby "), QLatin1String("AuthStatus"), QLatin1String("map \""),
+                                               QLatin1String("Map: "), QLatin1String("GameState"), QLatin1String("Disconnecting from")};
+    for (const QString &line : lines) // o trecho é grande: só passa pelas expressões o que interessa
+        if (std::any_of(std::begin(Useful), std::end(Useful), [&](QLatin1String s) { return line.contains(s); }))
+            processLine(line.trimmed());
+    // As linhas puladas também dizem até quando o jogo estava na partida.
+    const QDateTime now = QDateTime::currentDateTime();
+    for (auto it = lines.crbegin(); m_inMatch && it != lines.crend(); ++it)
+        if (const QDateTime at = deadlockLineTime(it->trimmed(), now); at.isValid()) {
+            m_memory->seen = at;
+            break;
+        }
     m_quiet = false;
 }
 
@@ -672,6 +726,8 @@ void DeadlockEvents::processLine(const QString &line, const QDateTime &now)
     static const QRegularExpression lobbyRe(QStringLiteral(R"re(Lobby \d+ for Match (\d+) created)re"));
     static const QRegularExpression authRe(QStringLiteral(R"re(AuthStatus \(steamid:(7656\d{13})\))re"));
     const QDateTime at = deadlockLineTime(line, now);
+    if (m_inMatch && at.isValid())
+        m_memory->seen = at; // o jogo pode fechar sem avisar: a última linha diz até quando estava nela
     const double ago = at.isValid() ? std::clamp(at.msecsTo(now) / 1000.0, 0.0, 60.0) : 0.0;
 
     if (const auto m = lobbyRe.match(line); m.hasMatch()) {
@@ -696,6 +752,10 @@ void DeadlockEvents::processLine(const QString &line, const QDateTime &now)
     }
     if (line.contains(QLatin1String("[Client] Disconnecting from server"))) {
         // Queda no meio do jogo (não foi o jogador que saiu): o jogo reconecta à mesma partida em seguida.
+        if (m_inMatch) {
+            m_memory->seen = at.isValid() ? at : now;
+            m_memory->byUser = line.contains(QLatin1String("DISCONNECT_BY_USER"));
+        }
         if (m_inMatch && m_state == QLatin1String("GameInProgress") && !line.contains(QLatin1String("DISCONNECT_BY_USER"))) {
             m_inMatch = false;
             m_droppedAt = now.addMSecs(-qint64(ago * 1000));
@@ -722,9 +782,19 @@ void DeadlockEvents::processLine(const QString &line, const QDateTime &now)
                 if (!m_quiet)
                     Log::info(QStringLiteral("Deadlock: reconectado à partida em %1; a gravação continua.").arg(m_map));
             } else {
-                m_matchId = m_lobbyMatch;
+                // Voltou à partida interrompida (reconexão demorada ou jogo reaberto): o id e o 0:00 são os dela,
+                // e não a hora da volta. Sem o id no log, só se ela já estava rolando no mesmo mapa há pouco.
+                const QDateTime when = at.isValid() ? at : now;
+                const bool same = m_memory->id > 0
+                    && (m_lobbyMatch == m_memory->id
+                        || (m_lobbyMatch == 0 && !m_memory->byUser && state == QLatin1String("GameInProgress") && m_map == m_memory->map
+                            && m_memory->seen.isValid() && m_memory->seen.secsTo(when) <= ResumeWindowSeconds));
+                if (!same)
+                    *m_memory = Interrupted{m_lobbyMatch, {}, m_map, when, false};
+                m_matchId = m_memory->id;
+                m_clockZero = m_memory->clockZero;
+                m_memory->byUser = false;
                 m_lobbyMatch = 0; // não reaproveita o id numa partida seguinte sem a linha do lobby
-                m_clockZero = {};
                 if (!m_quiet) {
                     Log::info(QStringLiteral("Deadlock: início da partida em %1 (id %2).").arg(m_map).arg(m_matchId));
                     emit matchStarted(ago);
@@ -732,11 +802,15 @@ void DeadlockEvents::processLine(const QString &line, const QDateTime &now)
             }
         }
         // O relógio da partida (tempos da deadlock-api) começa no GameInProgress.
-        if (m_inMatch && state == QLatin1String("GameInProgress") && !m_clockZero.isValid())
+        if (m_inMatch && state == QLatin1String("GameInProgress") && !m_clockZero.isValid()) {
             m_clockZero = at.isValid() ? at : now.addMSecs(-qint64(ago * 1000));
+            m_memory->clockZero = m_clockZero;
+        }
     } else {
         if (isMatchMap()) // seleção de herói etc. num mapa de partida: é outra partida, a interrompida acabou
             finishDrop(now);
+        if (m_inMatch)
+            *m_memory = {}; // acabou de verdade: não há para onde voltar
         endMatch(ago); // PostGame/End/Abandoned, ou voltou a um estado anterior ao jogo
     }
 }

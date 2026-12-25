@@ -241,6 +241,8 @@ QByteArray unzstd(const QByteArray &data)
 
 // ---------------------------------------------------------------- consulta
 
+static QString jobKey(const DeadlockMatchFetcher::Job &job) { return QStringLiteral("%1|%2").arg(job.matchId).arg(job.session); }
+
 DeadlockMatchFetcher::DeadlockMatchFetcher(EventSource::Options options, const QString &pendingFile, QObject *parent)
     : QObject(parent), m_options(std::move(options)), m_pendingFile(pendingFile),
       m_base(QLatin1String(DeadlockMatch::ApiBase)), m_net(new QNetworkAccessManager(this))
@@ -287,9 +289,9 @@ void DeadlockMatchFetcher::add(const Job &job)
                       .arg(job.clockZero.isValid() ? QStringLiteral("ok") : QStringLiteral("?")));
         return;
     }
-    if (m_seen.contains(job.matchId)) // fim da partida e jogo fechado podem pedir a mesma
+    if (m_seen.contains(jobKey(job))) // fim da partida e jogo fechado podem pedir a mesma
         return;
-    m_seen.insert(job.matchId);
+    m_seen.insert(jobKey(job));
     Job queued = job;
     if (!queued.queued.isValid())
         queued.queued = QDateTime::currentDateTime();
@@ -329,13 +331,13 @@ void DeadlockMatchFetcher::resume()
         if (!job.queued.isValid()) // arquivo editado à mão: o prazo conta de agora
             job.queued = now;
         if (job.matchId <= 0 || job.accountId <= 0 || !job.clockZero.isValid() || job.session.isEmpty()
-            || m_seen.contains(job.matchId))
+            || m_seen.contains(jobKey(job)))
             continue;
         if (retryDelay(job, now) < 0) {
             Log::warn(QStringLiteral("Deadlock: a partida %1 não apareceu na deadlock-api.com em 48 h.").arg(job.matchId));
             continue;
         }
-        m_seen.insert(job.matchId);
+        m_seen.insert(jobKey(job));
         m_pending.append(job);
         Log::info(QStringLiteral("Deadlock: retomando a busca dos eventos da partida %1.").arg(job.matchId));
         schedule(job, delay);
@@ -346,7 +348,7 @@ void DeadlockMatchFetcher::resume()
 
 void DeadlockMatchFetcher::setPending(const Job &job, bool pending)
 {
-    m_pending.removeIf([&](const Job &j) { return j.matchId == job.matchId; });
+    m_pending.removeIf([&](const Job &j) { return jobKey(j) == jobKey(job); });
     if (pending)
         m_pending.append(job);
     savePending();

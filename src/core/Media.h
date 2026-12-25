@@ -6,6 +6,8 @@
 #include <QStringList>
 
 #include <atomic>
+#include <functional>
+#include <memory>
 #include <vector>
 
 namespace aeonis::Media {
@@ -72,5 +74,19 @@ RemuxResult trim(const QString &source, const QString &output, double start, dou
 /// `cancel` interrompe (sem gerar o arquivo).
 RemuxResult compressTo(const QString &source, const QString &output, double start, double end, qint64 limitBytes,
                        const std::atomic<bool> *cancel = nullptr);
+
+/// Escolhe o primeiro nome livre de `name(1)`, `name(2)`... e o guarda enquanto o objeto viver. O arquivo só
+/// aparece no fim da gravação: sem a reserva, dois cortes ao mesmo tempo escolheriam o mesmo nome.
+class OutputName {
+public:
+    explicit OutputName(const std::function<QString(int)> &name);
+    ~OutputName();
+    OutputName(const OutputName &) = delete;
+    OutputName &operator=(const OutputName &) = delete;
+    const QString &path() const { return m_path; }
+
+private:
+    QString m_path;
+};
 
 } // namespace aeonis::Media

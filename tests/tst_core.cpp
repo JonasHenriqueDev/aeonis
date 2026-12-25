@@ -7,6 +7,7 @@
 #include "capture/SegmentWriter.h"
 #include "core/Library.h"
 #include "core/Media.h"
+#include "core/MediaCache.h"
 #include "core/Paths.h"
 #include "core/Settings.h"
 #include "games/DeadlockMatch.h"
@@ -391,6 +392,38 @@ private slots:
         QVERIFY(dl.inMatch());
         QCOMPARE(dl.matchId(), qint64(0));
 
+        // O jogo caiu e reabriu (log novo, outra instância): volta à mesma partida, com o id e o 0:00 dela.
+        const auto memory = std::make_shared<DeadlockEvents::Interrupted>();
+        const auto feed = [](DeadlockEvents &e, std::initializer_list<const char *> lines, const QDateTime &when) {
+            for (const char *line : lines)
+                e.processLine(QString::fromUtf8(line), when);
+        };
+        {
+            DeadlockEvents before([] { return EventOptions{}; }, {});
+            before.setMemory(memory);
+            feed(before, {"11/13 18:39:26 Lobby 102166054893010264 for Match 136866150 created", "11/13 18:39:27 [Client] Map: \"start\"",
+                          "11/13 18:40:22 OnGameStateChanged: PreGameWait (6)", "11/13 18:40:51 OnGameStateChanged: GameInProgress (7)"}, now);
+        }
+        {
+            DeadlockEvents back([] { return EventOptions{}; }, {});
+            back.setMemory(memory);
+            feed(back, {"11/13 18:46:00 [Client] Map: \"start\"", "11/13 18:46:05 OnGameStateChanged: GameInProgress (7)"},
+                 QDateTime(QDate(2026, 11, 13), QTime(18, 46, 5)));
+            QCOMPARE(back.matchId(), qint64(136866150));
+            QCOMPARE(back.clockZero(), zero);
+            // Saiu porque quis: sem o id no log, a próxima não é ela; com o id, é.
+            const QDateTime later(QDate(2026, 11, 13), QTime(18, 50, 0));
+            feed(back, {"11/13 18:50:00 [Client] Disconnecting from server: NETWORK_DISCONNECT_DISCONNECT_BY_USER"}, later);
+            const auto copy = std::make_shared<DeadlockEvents::Interrupted>(*memory);
+            feed(back, {"11/13 18:50:00 OnGameStateChanged: GameInProgress (7)"}, later);
+            QCOMPARE(back.matchId(), qint64(0));
+            back.setMemory(copy);
+            feed(back, {"11/13 18:50:00 [Client] Disconnecting from server: NETWORK_DISCONNECT_DISCONNECT_BY_USER",
+                        "11/13 18:50:00 Lobby 1 for Match 136866150 created", "11/13 18:50:00 OnGameStateChanged: GameInProgress (7)"}, later);
+            QCOMPARE(back.matchId(), qint64(136866150));
+            QCOMPARE(back.clockZero(), zero);
+        }
+
         // Metadata real (opcional): AEONIS_DEADLOCK_SAMPLE=arquivo.json;account_id
         const QStringList sample = qEnvironmentVariable("AEONIS_DEADLOCK_SAMPLE").split(QLatin1Char(';'));
         if (sample.size() == 2) {
@@ -444,6 +477,20 @@ private slots:
         f.close();
         QCOMPARE(saved.size(), 1);
         QCOMPARE(F::fromJson(saved.at(0).toObject()).matchId, job.matchId);
+        {
+            // A mesma partida em duas gravações (o jogo caiu no meio): cada sessão recebe os eventos.
+            QTemporaryDir twice;
+            const QString path = twice.filePath(QStringLiteral("pending.json"));
+            F fetcher([] { return EventOptions{}; }, path);
+            fetcher.add(job);
+            fetcher.add(job);
+            F::Job second = job;
+            second.session = QStringLiteral("def456");
+            fetcher.add(second);
+            QFile p(path);
+            QVERIFY(p.open(QIODevice::ReadOnly));
+            QCOMPARE(QJsonDocument::fromJson(p.readAll()).array().size(), 2);
+        }
 
         // Vencida (mais de 48 h na fila): a retomada descarta e limpa o arquivo.
         F::Job old = job;
@@ -679,6 +726,65 @@ private slots:
         QCOMPARE(spy[0][0].toString(), QStringLiteral("Abate"));
         QCOMPARE(spy[1][0].toString(), QStringLiteral("Triple Kill"));
         QCOMPARE(spy[2][0].toString(), QStringLiteral("Morte"));
+
+        // Sem a opção, assistências e mortes só marcam a linha do tempo; com ela, viram clipe.
+        for (const bool clip : {false, true}) {
+            Cs2Events other([clip] { return EventOptions{clip, clip}; }, {}, {});
+            QSignalSpy clips(&other, &EventSource::highlight), marks(&other, &EventSource::marker);
+            for (int n = 0; n < 2; ++n) {
+                QJsonObject o = state(0, n, 0), player = o["player"].toObject(), stats = player["match_stats"].toObject();
+                stats["assists"] = n;
+                player["match_stats"] = stats;
+                o["player"] = player;
+                other.process(o);
+            }
+            QSignalSpy &hit = clip ? clips : marks;
+            QCOMPARE(hit.count(), 2);
+            QCOMPARE((clip ? marks : clips).count(), 0);
+            QCOMPARE(hit[0][0].toString(), QStringLiteral("Morte"));
+            QCOMPARE(hit[1][0].toString(), QStringLiteral("Assistência"));
+        }
+    }
+
+    void outputNamesDoNotCollide()
+    {
+        QTemporaryDir dir;
+        const auto name = [&](int i) { return dir.filePath(QStringLiteral("x_corte%1.mp4").arg(i)); };
+        {
+            const Media::OutputName a(name), b(name); // nenhum dos dois existe no disco ainda
+            QVERIFY(a.path().endsWith(QLatin1String("x_corte1.mp4")));
+            QVERIFY(b.path().endsWith(QLatin1String("x_corte2.mp4")));
+        }
+        QVERIFY(Media::OutputName(name).path().endsWith(QLatin1String("x_corte1.mp4"))); // liberado
+        for (const char *n : {"ferias_corte.mp4.part", "ferias_destaque3.mp4.part", "ferias_corte2.mp4_2.mp4.part", "outro.mp4.part"}) {
+            QFile f(dir.filePath(QLatin1String(n)));
+            QVERIFY(f.open(QIODevice::WriteOnly) && f.write("x") == 1);
+        }
+        QCOMPARE(Clips::removePartials(dir.path()), qint64(3));
+        QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("outro.mp4.part")))); // de outro programa
+    }
+
+    void thumbsPrune()
+    {
+        const QString alive(20, QLatin1Char('a')), gone(20, QLatin1Char('b')), fresh(20, QLatin1Char('c'));
+        const auto touch = [](const QString &name, bool old) {
+            QFile f(Paths::thumbs() + QLatin1Char('/') + name);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("x");
+            f.flush();
+            if (old)
+                QVERIFY(f.setFileTime(QDateTime::currentDateTime().addDays(-3), QFileDevice::FileModificationTime));
+        };
+        for (const QString &k : {alive, gone}) {
+            touch(k + QStringLiteral("-m.jpg"), true);
+            touch(k + QStringLiteral("-p.jpg"), true);
+            touch(k + QStringLiteral(".dur"), true);
+        }
+        touch(fresh + QStringLiteral("-m.jpg"), false);
+        touch(QStringLiteral("outro.jpg"), true); // não é nosso
+        QCOMPARE(MediaCache::prune({alive}), 3);
+        QVERIFY(MediaCache::hasThumb(alive) && !MediaCache::hasThumb(gone) && MediaCache::hasThumb(fresh));
+        QVERIFY(QFileInfo::exists(Paths::thumbs() + QStringLiteral("/outro.jpg")));
     }
 
     void hotkeys()
@@ -966,6 +1072,7 @@ private slots:
         QVERIFY(whole.duration > 5.5);
         QVERIFY(!Media::compressTo(mp4, dir.path() + "/stop.mp4", 0, r.duration, 190'000'000, &cancel).ok);
         QVERIFY(!QFile::exists(dir.path() + "/stop.mp4"));
+        QVERIFY(QDir(dir.path()).entryList({"*.part"}, QDir::Files).isEmpty()); // cortes e compressões não deixam sobras
         // Envio real ao qu.ax: só com AEONIS_NET_TEST=1 (publica um vídeo sintético de 6 s).
         if (qEnvironmentVariableIntValue("AEONIS_NET_TEST") == 1) {
             LinkShare share;

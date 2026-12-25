@@ -113,6 +113,20 @@ function matchMain(m) {
     return m.clips.find(c => c.kind === "full") || m.clips[0]
 }
 
+// Onde o clipe `c` está na gravação da partida: { clip, t } (a partida pode estar em partes de 1 h) ou null.
+function inMatch(m, c) {
+    if (!m || !c || c.kind === "full" || !(c.start >= 0)) return null
+    let best = null
+    for (const f of m.clips) {
+        if (f.kind !== "full" || !(f.start >= 0) || !(f.duration > 0)) continue
+        const t = (c.start - f.start) / 1000
+        // Clipe que começa um pouco antes da gravação ou da parte: vale se avança sobre ela.
+        if (t < f.duration && t + Math.max(0, c.duration) > 0 && (!best || (best.t < 0 && t >= 0)))
+            best = { clip: f, t: t }
+    }
+    return best ? { clip: best.clip, t: Math.max(0, best.t) } : null
+}
+
 function kindOf(c) {
     if (c.kind === "full") return "full"
     if (c.kind === "manual") return "manual"

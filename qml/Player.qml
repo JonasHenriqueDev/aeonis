@@ -16,7 +16,7 @@ FocusScope {
     readonly property var match: media ? win.matchOf(media) : null
     readonly property var info: match && match.info ? match.info : ({})
     readonly property bool hasInfo: info.champion !== undefined
-    readonly property var fullVideo: match ? match.clips.find(c => c.kind === "full") || null : null
+    readonly property var inMatch: F.inMatch(match, media) // onde este clipe está na partida gravada
     // Filtro de eventos por tipo (ícone), como o "Filter events" do Outplayed.
     property var hiddenKinds: ({})
     function toggleKind(icon) {
@@ -302,12 +302,12 @@ FocusScope {
                 }
             }
             AButton {
-                visible: !p.embedded && !!p.media && p.media.kind !== "full" && p.media.matchTime >= 0 && p.fullVideo !== null
+                visible: !p.embedded && p.inMatch !== null
                 text: "Ver na partida"
                 iconName: "clock"
                 ToolTip.visible: hovered
-                ToolTip.text: "Abre a partida completa neste momento (" + (p.media ? F.dur(p.media.matchTime) : "") + ")"
-                onClicked: win.openAt(p.fullVideo, Math.max(0, p.media.matchTime))
+                ToolTip.text: "Abre a partida completa neste momento (" + (p.inMatch ? F.dur(p.inMatch.t) : "") + ")"
+                onClicked: win.openAt(p.inMatch.clip, p.inMatch.t)
             }
             AButton {
                 text: p.media && p.media.saved ? "Salvo" : "Salvar"

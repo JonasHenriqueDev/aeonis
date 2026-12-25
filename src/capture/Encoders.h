@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 
 #include <d3d11.h>
 
@@ -40,9 +41,11 @@ public:
     static const EncoderInfo &info(EncoderChoice choice);
 
     /// Abre o encoder escolhido. Em Auto, testa na ordem e lembra o primeiro que funcionar
-    /// (por adaptador). `forceFallback`: ignora a lembrança e recomeça a detecção.
+    /// (por adaptador). `hevc`: só aceita esse codec (reabertura no meio da sessão: os segmentos são
+    /// juntados sem re-encode, então H.264 e HEVC não podem se misturar).
     static std::unique_ptr<VideoEncoder> open(EncoderChoice choice, ID3D11Device *device, LUID adapter, int width,
-                                              int height, int fps, int bitrateMbps, QString *error);
+                                              int height, int fps, int bitrateMbps, QString *error,
+                                              std::optional<bool> hevc = std::nullopt);
 
     ~VideoEncoder();
 

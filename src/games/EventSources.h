@@ -14,6 +14,7 @@
 #include <QTimer>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QNetworkAccessManager;
@@ -116,7 +117,7 @@ public:
 
 private:
     QTcpServer *m_server = nullptr;
-    std::optional<int> m_lastKills, m_lastDeaths;
+    std::optional<int> m_lastKills, m_lastDeaths, m_lastAssists;
     QString m_lastMap;
 };
 
@@ -143,6 +144,18 @@ public:
     bool waitingReconnect() const { return m_droppedAt.isValid(); }
     /// Partida atual (ou a última): id do matchmaking, conta do jogador (account id da Steam) e o instante
     /// do 0:00 do relógio (GameInProgress), para buscar e alinhar os eventos depois (DeadlockMatchFetcher).
+    /// Partida interrompida (queda, jogo fechado): vale para reconhecer a volta a ela, mesmo com o jogo reaberto.
+    struct Interrupted {
+        qint64 id = 0;
+        QDateTime clockZero;
+        QString map;
+        QDateTime seen;      // última vez em que o jogador estava nela
+        bool byUser = false; // saiu porque quis: só volta a ser ela com o id no log
+    };
+    /// Guarda compartilhada entre as instâncias (uma por abertura do jogo).
+    void setMemory(std::shared_ptr<Interrupted> memory) { m_memory = std::move(memory); }
+    /// Sem o id no log, o prazo para a partida em andamento ainda ser a interrompida.
+    static constexpr int ResumeWindowSeconds = 15 * 60;
     qint64 matchId() const { return m_matchId; }
     qint64 accountId() const { return m_accountId; }
     QDateTime clockZero() const { return m_clockZero; }
@@ -172,6 +185,7 @@ private:
     qint64 m_matchId = 0;
     qint64 m_accountId = 0;
     QDateTime m_clockZero;
+    std::shared_ptr<Interrupted> m_memory = std::make_shared<Interrupted>();
 };
 
 } // namespace aeonis

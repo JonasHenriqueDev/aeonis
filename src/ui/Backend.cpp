@@ -92,6 +92,14 @@ void Backend::refresh()
             emit libraryChanged();
         }
         generateThumbs(r.missingThumbs);
+        // Uma vez por execução: miniaturas de vídeos que saíram. Biblioteca vazia pode ser só a pasta fora do ar.
+        if (!m_thumbsPruned && !r.ids.isEmpty()) {
+            m_thumbsPruned = true;
+            runAsync(this, [ids = r.ids] { return MediaCache::prune(ids); }, [](int removed) {
+                if (removed > 0)
+                    Log::info(QStringLiteral("%1 miniaturas de vídeos apagados removidas.").arg(removed));
+            }, &thumbPool());
+        }
         if (m_reloadPending) {
             m_reloadPending = false;
             refresh();
@@ -243,11 +251,12 @@ void Backend::trim(const QString &path, double start, double end, bool compress)
         return;
     }
     const QFileInfo fi(source);
-    QString output = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral("_corte.mp4");
-    for (int i = 2; QFileInfo::exists(output); ++i)
-        output = fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName() + QStringLiteral("_corte%1.mp4").arg(i);
-    output = QDir::toNativeSeparators(output);
-    runAsync(this, [source, output, start, end, compress] {
+    const auto name = std::make_shared<Media::OutputName>([&fi](int i) {
+        return fi.absolutePath() + QLatin1Char('/') + fi.completeBaseName()
+            + (i == 1 ? QStringLiteral("_corte.mp4") : QStringLiteral("_corte%1.mp4").arg(i));
+    });
+    const QString output = name->path();
+    runAsync(this, [source, name, output, start, end, compress] {
         const Media::RemuxResult r = Media::trim(source, output, start, end, compress);
         if (r.ok)
             Library::derived(source, output, r.startOffset, r.duration);

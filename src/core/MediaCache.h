@@ -2,6 +2,7 @@
 // Miniaturas e durações dos vídeos, cacheadas em %LOCALAPPDATA%\Aeonis\thumbs com a mesma chave da
 // versão C# (SHA-1 de caminho|tamanho|ticks), e ícones dos jogos em %LOCALAPPDATA%\Aeonis\icons.
 
+#include <QSet>
 #include <QString>
 
 #include <optional>
@@ -23,6 +24,10 @@ QString posterPath(const QString &key);
 QString ensurePoster(const QString &video, const QString &key);
 /// Gera a miniatura e grava a duração (uma abertura do vídeo para os dois).
 std::optional<double> generate(const QString &video, const QString &key);
+
+/// Apaga miniaturas, capas e durações de vídeos que não existem mais (`keys`: os da biblioteca). As de menos
+/// de um dia ficam: podem ser de um vídeo salvo agora há pouco. Devolve quantos arquivos saíram.
+int prune(const QSet<QString> &keys);
 
 /// PNG do ícone do executável do jogo, para a barra lateral da biblioteca.
 void saveGameIcon(const QString &game, const QString &exe);

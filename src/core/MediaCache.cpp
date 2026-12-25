@@ -5,10 +5,12 @@
 #include "capture/Clips.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QRegularExpression>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -73,6 +75,19 @@ std::optional<double> generate(const QString &video, const QString &k)
     if (f.open(QIODevice::WriteOnly))
         f.write(QByteArray::number(d, 'g', 10));
     return d;
+}
+
+int prune(const QSet<QString> &keys)
+{
+    static const QRegularExpression ours(QStringLiteral(R"(^([0-9a-f]{20})(-m|-p)?\.(jpg|dur)$)"));
+    const QDateTime limit = QDateTime::currentDateTime().addDays(-1);
+    int removed = 0;
+    for (const QFileInfo &f : QDir(Paths::thumbs()).entryInfoList(QDir::Files)) {
+        const auto m = ours.match(f.fileName());
+        if (m.hasMatch() && !keys.contains(m.captured(1)) && f.lastModified() < limit && QFile::remove(f.absoluteFilePath()))
+            ++removed;
+    }
+    return removed;
 }
 
 QString gameIconPath(const QString &game)

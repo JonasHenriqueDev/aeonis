@@ -315,10 +315,12 @@ qint64 removePartials(const QString &outputDir)
     if (!QFileInfo(outputDir).isDir())
         return 0;
     qint64 freed = 0;
+    // Cortes e destaques de vídeos importados levam o nome do vídeo, não o do app.
+    static const QRegularExpression cut(QStringLiteral(R"(_(corte\d*|destaque\d+)\.mp4(_2\.mp4)?\.part$)"));
     QDirIterator it(outputDir, {QStringLiteral("*.mp4.part")}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QFileInfo f = it.nextFileInfo();
-        if (isOurs(f.fileName()) && QFile::remove(f.absoluteFilePath())) {
+        if ((isOurs(f.fileName()) || cut.match(f.fileName()).hasMatch()) && QFile::remove(f.absoluteFilePath())) {
             freed += f.size();
             Log::info(QStringLiteral("Removido vídeo incompleto: %1").arg(QDir::toNativeSeparators(f.absoluteFilePath())));
         }

@@ -283,6 +283,7 @@ bool CaptureEngine::reopenEncoder(QString *error)
     // Chamado na thread de vídeo. O áudio continua escrevendo no gravador (protegido por mutex).
     const int next = m_writer->currentIndex() + 1;
     m_writer->close();
+    const bool hevc = m_encoder->info().hevc(); // os segmentos desta sessão já são desse codec
     m_encoder.reset();
     // Driver reiniciado: o dispositivo D3D11 antigo não volta, precisa de outro (a GPU leva alguns segundos).
     if (m_dup->device()->GetDeviceRemovedReason() != S_OK) {
@@ -296,8 +297,12 @@ bool CaptureEngine::reopenEncoder(QString *error)
             return false;
     }
     const QSize size = m_dup->size();
-    m_encoder = VideoEncoder::open(m_settings.encoder, m_dup->device(), m_dup->adapterLuid(), size.width(),
-                                   size.height(), m_settings.fps, m_settings.bitrateMbps, error);
+    for (int i = 0; i < 4 && !m_encoder && (i == 0 || m_videoRunning); ++i) {
+        if (i > 0)
+            Sleep(1000); // a placa pode ainda estar voltando
+        m_encoder = VideoEncoder::open(m_settings.encoder, m_dup->device(), m_dup->adapterLuid(), size.width(),
+                                       size.height(), m_settings.fps, m_settings.bitrateMbps, error, hevc);
+    }
     if (!m_encoder)
         return false;
     if (!m_writer->open(m_dir, next, m_encoder->context(), m_mixer ? m_mixer->context() : nullptr, error))

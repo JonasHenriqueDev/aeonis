@@ -31,6 +31,7 @@ struct Clip {
     QVariantList markers;
     QString session;
     double matchTime = -1; // início do clipe no relógio da partida (s); -1 = desconhecido
+    double start = -1; // instante real do primeiro quadro (ms desde 1970); -1 = desconhecido
 };
 
 struct Match {
@@ -58,6 +59,7 @@ QVariantMap toVariant(const Clip &c)
     m.insert(QStringLiteral("saved"), c.saved);
     m.insert(QStringLiteral("markers"), c.markers);
     m.insert(QStringLiteral("matchTime"), c.matchTime);
+    m.insert(QStringLiteral("start"), c.start);
     return m;
 }
 
@@ -166,6 +168,8 @@ Result build(const QString &outputDir)
             c.id = MediaCache::key(path, c.size, MediaCache::lastWriteTicks(path));
             c.duration = meta && meta->duration ? meta->duration : MediaCache::duration(c.id);
             c.thumb = MediaCache::hasThumb(c.id);
+            if (meta && meta->start.isValid())
+                c.start = double(meta->start.toMSecsSinceEpoch());
             c.created = meta && meta->at.isValid() ? meta->at : f.lastModified();
             if (!c.session.isEmpty() && meta && meta->start.isValid() && c.duration) {
                 for (const LibEntry &ev : events.value(c.session)) {
@@ -189,6 +193,7 @@ Result build(const QString &outputDir)
                 missing.insert(QStringLiteral("path"), path);
                 result.missingThumbs.append(missing);
             }
+            result.ids.insert(c.id);
             clips.append(c);
         }
     }

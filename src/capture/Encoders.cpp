@@ -24,7 +24,7 @@ QString avError(int code)
 }
 
 std::mutex detectGate;
-std::map<qint64, EncoderChoice> detected; // por adaptador (LUID)
+std::map<std::pair<qint64, bool>, EncoderChoice> detected; // por adaptador (LUID) e se passa do limite do H.264
 
 qint64 luidKey(LUID l) { return (qint64(l.HighPart) << 32) | l.LowPart; }
 
@@ -53,8 +53,10 @@ const EncoderInfo &VideoEncoder::info(EncoderChoice choice)
 }
 
 std::unique_ptr<VideoEncoder> VideoEncoder::open(EncoderChoice choice, ID3D11Device *device, LUID adapter, int width,
-                                                 int height, int fps, int bitrateMbps, QString *error)
+                                                 int height, int fps, int bitrateMbps, QString *error,
+                                                 std::optional<bool> hevc)
 {
+    const auto accepts = [&hevc](const EncoderInfo &e) { return !hevc || e.hevc() == *hevc; };
     auto tryOpen = [&](const EncoderInfo &info, bool probe) -> std::unique_ptr<VideoEncoder> {
         if (probe) {
             // Testa com um quadro de verdade num encoder descartável: abrir nem sempre basta.
@@ -93,19 +95,26 @@ std::unique_ptr<VideoEncoder> VideoEncoder::open(EncoderChoice choice, ID3D11Dev
         return enc;
     };
 
-    if (choice != EncoderChoice::Auto) {
+    if (choice != EncoderChoice::Auto && accepts(info(choice))) {
         if (auto enc = tryOpen(info(choice), false))
             return enc;
         Log::warn(QStringLiteral("%1 não abriu; usando a detecção automática.").arg(info(choice).label));
     }
 
     std::lock_guard lock(detectGate);
-    const qint64 key = luidKey(adapter);
-    if (auto it = detected.find(key); it != detected.end())
+    // Acima de 4096 px o H.264 da placa não abre: a escolha feita ali não vale para um monitor comum.
+    const auto key = std::make_pair(luidKey(adapter), width > 4096 || height > 4096);
+    if (auto it = detected.find(key); it != detected.end() && accepts(info(it->second)))
         if (auto enc = tryOpen(info(it->second), false))
             return enc;
-    for (const EncoderInfo &e : all()) {
-        if (e.choice == EncoderChoice::NvidiaHevc)
+    // HEVC só depois dos H.264 (que abrem em qualquer lugar), mas antes da CPU.
+    QList<EncoderInfo> order;
+    for (const EncoderInfo &e : all())
+        if (e.choice != EncoderChoice::NvidiaHevc)
+            order.append(e);
+    order.insert(order.size() - 1, info(EncoderChoice::NvidiaHevc));
+    for (const EncoderInfo &e : std::as_const(order)) {
+        if (!accepts(e))
             continue;
         const bool last = e.choice == EncoderChoice::CpuX264;
         if (auto enc = tryOpen(e, !last)) {
@@ -113,7 +122,8 @@ std::unique_ptr<VideoEncoder> VideoEncoder::open(EncoderChoice choice, ID3D11Dev
                 Log::warn(QStringLiteral("Nenhum encoder de hardware disponível; usando x264 na CPU."));
             else
                 Log::info(QStringLiteral("Encoder detectado: %1").arg(e.label));
-            detected[key] = e.choice;
+            if (!last && !hevc) // a falha da placa pode ser passageira: a CPU não fica como escolha
+                detected[key] = e.choice;
             return enc;
         }
     }
