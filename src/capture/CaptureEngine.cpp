@@ -62,7 +62,7 @@ constexpr int MaxRecoverAttempts = 2;
 
 /// Mesmo formato do PinInfo da versão C# (Game, Start, OutputDir): recupera buffers das duas versões.
 /// `Attempts` conta as tentativas de recuperação já começadas.
-void writePin(const QString &dir, const QString &game, int start, const QString &outputDir, int attempts = 0)
+bool writePin(const QString &dir, const QString &game, int start, const QString &outputDir, int attempts = 0)
 {
     QJsonObject o;
     o.insert(QStringLiteral("Game"), game);
@@ -71,10 +71,10 @@ void writePin(const QString &dir, const QString &game, int start, const QString 
     if (attempts > 0)
         o.insert(QStringLiteral("Attempts"), attempts);
     QSaveFile f(dir + QLatin1Char('/') + PinFile);
-    if (f.open(QIODevice::WriteOnly)) {
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
-        f.commit();
-    }
+    if (!f.open(QIODevice::WriteOnly))
+        return false;
+    f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    return f.commit();
 }
 
 /// Folga além do tamanho dos segmentos para o MP4 caber (o faststart também regrava o índice).
@@ -379,7 +379,10 @@ ClipResult CaptureEngine::stop()
         m_dir.clear();
     }
     // Se a gravação foi guardada, os segmentos dela já saíram desta pasta (keepForRecovery).
-    if (!QDir(dir).removeRecursively())
+    // Se nem isso deu, o recording.json continua aqui: a pasta fica para a próxima abertura recuperar.
+    if (QFile::exists(dir + QLatin1Char('/') + PinFile))
+        Log::warn(QStringLiteral("Buffer %1 mantido: a gravação dele não pôde ser salva.").arg(dir));
+    else if (!QDir(dir).removeRecursively())
         Log::warn(QStringLiteral("Não foi possível limpar %1").arg(dir));
     Log::info(QStringLiteral("Captura encerrada."));
     return recording;
@@ -565,7 +568,9 @@ ClipResult CaptureEngine::finishRecording(const QString &dir, const QDateTime &u
         std::lock_guard lock(m_mutex);
         m_pinStart.reset();
         m_recordingSince = {};
-        QFile::remove(dir + QLatin1Char('/') + PinFile);
+        // Não deu para salvar nem para guardar de lado: o recording.json fica, e stop() mantém a pasta.
+        if (pick.empty() || r || r.kept)
+            QFile::remove(dir + QLatin1Char('/') + PinFile);
     }
     --m_busy;
     return r;
@@ -578,7 +583,13 @@ bool CaptureEngine::keepForRecovery(const QString &dir, int first, int last, con
         Log::error(QStringLiteral("Não foi possível guardar a gravação em %1").arg(kept));
         return false;
     }
-    writePin(kept, game, first, outputDir);
+    // Sem o recording.json a próxima abertura descartaria a pasta. Disco cheio: aproveita o que já existe.
+    if (!writePin(kept, game, first, outputDir)
+        && !QFile::rename(dir + QLatin1Char('/') + PinFile, kept + QLatin1Char('/') + PinFile)) {
+        Log::error(QStringLiteral("Não foi possível guardar a gravação em %1").arg(kept));
+        QDir().rmdir(kept);
+        return false;
+    }
     int moved = 0, lost = 0;
     for (const Segment &s : listSegments(dir)) {
         if (s.index < first || s.index > last)

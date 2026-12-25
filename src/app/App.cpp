@@ -739,6 +739,10 @@ void App::applySettings(const Settings &updated)
 void App::setExtra(const QString &key, const QJsonValue &value)
 {
     m_settings.extra.insert(key, value);
+    // Configurações ilegíveis: gravar aqui poria os padrões (limite de 50 GB) no lugar das do usuário
+    // sem ele conferir. Só applySettings() grava.
+    if (m_settings.unreadable)
+        return;
     if (!m_settings.save())
         notify(QStringLiteral("Erro ao salvar configurações"), Paths::settingsFile(), QSystemTrayIcon::Critical);
 }

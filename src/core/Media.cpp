@@ -600,6 +600,12 @@ RemuxResult concat(const QStringList &segments, const QString &output, bool fast
                         baseUs = dtsUs - lastVideoUs - AV_TIME_BASE / 30;
                     lastVideoUs = dtsUs - baseUs;
                 }
+                // Som de depois do salto que chegou antes do vídeo: gravado agora, empurraria o relógio do
+                // áudio e todo o resto seria descartado até o vídeo alcançá-lo.
+                if (slot == 1 && dtsUs - baseUs - lastVideoUs > JumpUs) {
+                    av_packet_unref(pkt.get());
+                    continue;
+                }
                 const int64_t base = av_rescale_q(baseUs, AV_TIME_BASE_Q, tb);
                 pkt->pts -= base;
                 pkt->dts -= base;

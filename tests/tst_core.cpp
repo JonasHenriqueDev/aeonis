@@ -33,6 +33,7 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
 }
@@ -821,14 +822,14 @@ private slots:
         SegmentWriter writer;
         QString err;
         QVERIFY2(writer.open(dir.path(), 0, v, a, &err), qPrintable(err));
-        // A mesma gravação com o relógio saltando 5 min no 4º segundo (o PC dormiu no meio).
+        // A mesma gravação com o relógio saltando 40 s no 4º segundo (o PC dormiu no meio).
         QTemporaryDir gapDir;
         SegmentWriter gapWriter;
         QVERIFY2(gapWriter.open(gapDir.path(), 0, v, a, &err), qPrintable(err));
         AVPacket *pkt = av_packet_alloc();
         auto shift = [&](int64_t from, int64_t by) { if (pkt->pts >= from) { pkt->pts += by; pkt->dts += by; } };
-        auto drainV = [&] { while (avcodec_receive_packet(v, pkt) == 0) { writer.writeVideo(pkt); shift(120, 30 * 300); gapWriter.writeVideo(pkt); av_packet_unref(pkt); } };
-        auto drainA = [&] { while (avcodec_receive_packet(a, pkt) == 0) { writer.writeAudio(pkt); shift(4 * 48000, 48000 * 300); gapWriter.writeAudio(pkt); av_packet_unref(pkt); } };
+        auto drainV = [&] { while (avcodec_receive_packet(v, pkt) == 0) { writer.writeVideo(pkt); shift(120, 30 * 40); gapWriter.writeVideo(pkt); av_packet_unref(pkt); } };
+        auto drainA = [&] { while (avcodec_receive_packet(a, pkt) == 0) { writer.writeAudio(pkt); shift(4 * 48000, 48000 * 40); gapWriter.writeAudio(pkt); av_packet_unref(pkt); } };
         AVFrame *f = av_frame_alloc();
         f->format = v->pix_fmt;
         f->width = v->width;
@@ -876,6 +877,14 @@ private slots:
             const Media::RemuxResult gap = Media::concat(gapSegs, gapDir.path() + QStringLiteral("/salto.mp4"));
             QVERIFY2(gap.ok, qPrintable(gap.error));
             QVERIFY2(gap.duration > 5.7 && gap.duration < 6.5, qPrintable(QString::number(gap.duration)));
+            // O som de depois do salto também fica (48000/1024 ≈ 47 pacotes por segundo, 6 s).
+            AVFormatContext *gapFile = nullptr;
+            QCOMPARE(avformat_open_input(&gapFile, (gapDir.path() + QStringLiteral("/salto.mp4")).toUtf8().constData(), nullptr, nullptr), 0);
+            QVERIFY(avformat_find_stream_info(gapFile, nullptr) >= 0);
+            const int gapAudio = av_find_best_stream(gapFile, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+            const int64_t audioFrames = gapAudio >= 0 ? gapFile->streams[gapAudio]->nb_frames : 0;
+            avformat_close_input(&gapFile);
+            QVERIFY2(audioFrames > 240, qPrintable(QString::number(audioFrames)));
         }
         QCOMPARE(writer.currentIndex(), 2); // 3 segmentos: 0, 1, 2
 
